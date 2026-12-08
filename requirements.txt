@@ -1,0 +1,6 @@
+PyQt5>=5.15
+opencv-contrib-python>=4.7
+numpy>=1.24
+matplotlib>=3.6
+PyYAML>=6.0
+pyrealsense2>=2.54

@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.handeye_cache/
+handeye_result/
+*.log
+captures/
+calibrations/
