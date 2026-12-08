@@ -414,6 +414,22 @@ def test_saved_intrinsics_accepts_legacy_identity_file(tmp_path: Path) -> None:
     assert record.backend == "uvc"
 
 
+def test_saved_intrinsics_rejects_name_only_file(tmp_path: Path) -> None:
+    K = np.array([[700.0, 0.0, 320.0], [0.0, 700.0, 240.0], [0.0, 0.0, 1.0]])
+    path = write_intrinsics_json(
+        tmp_path / "name_only.json",
+        {
+            "camera": {"name": "My Camera", "backend": "uvc"},
+            "width": 640,
+            "height": 480,
+            "intrinsic_matrix": K.tolist(),
+            "distortion_coefficients": [0, 0, 0, 0, 0],
+        },
+    )
+    with pytest.raises(ValueError):
+        load_saved_intrinsics(path)
+
+
 def test_camera_identity_matching() -> None:
     meta = {"path": "406122071187", "backend": "realsense"}
     assert camera_identity_matches(meta, "realsense", "406122071187")

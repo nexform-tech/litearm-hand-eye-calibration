@@ -214,6 +214,8 @@ class DataPage(QWidget):
         grid.addLayout(right, 48)
 
         left.addWidget(self._build_dataset_card())
+        self.intrinsics_reminder = self._build_intrinsics_reminder()
+        left.addWidget(self.intrinsics_reminder)
         left.addWidget(self._build_intrinsics_card())
         left.addWidget(self._build_capture_card())
         left.addStretch(1)
@@ -328,6 +330,49 @@ class DataPage(QWidget):
         self.mode_checks.setSpacing(6)
         card.body.addLayout(self.mode_checks)
         return card
+
+    def _build_intrinsics_reminder(self) -> QFrame:
+        """Amber banner shown until the camera intrinsics are determined.
+
+        Hand-eye calibration is only as good as the intrinsics it starts
+        from.  The banner appears while the fields still hold the built-in
+        defaults and disappears as soon as a calibrated, saved, dataset or
+        manually confirmed matrix is in place.
+        """
+        banner = QFrame()
+        banner.setObjectName("IntrinsicsReminder")
+        banner.setStyleSheet(
+            "QFrame#IntrinsicsReminder { "
+            f"background: {theme.AMBER_WASH}; "
+            "border: 1px solid #4C3B1D; border-radius: 8px; }"
+        )
+        row = QHBoxLayout(banner)
+        row.setContentsMargins(12, 9, 10, 9)
+        row.setSpacing(9)
+
+        icon = QLabel()
+        icon.setPixmap(glyph_pixmap("warning", theme.AMBER, 18))
+        icon.setFixedSize(20, 20)
+        row.addWidget(icon, 0, Qt.AlignTop)
+
+        text = QLabel(
+            "<b>手眼标定前请先确定相机内参。</b>"
+            "当前仍在使用默认内参，直接检测 / 求解会得到不可靠的结果。"
+            "请先标定内参，或载入已保存 / 数据集自带的内参。"
+        )
+        text.setWordWrap(True)
+        text.setTextFormat(Qt.RichText)
+        text.setStyleSheet(f"color: {theme.TEXT_SOFT}; font-size: 10px;")
+        row.addWidget(text, 1)
+
+        button = QPushButton("标定内参")
+        button.setProperty("variant", "small")
+        button.setCursor(Qt.PointingHandCursor)
+        button.clicked.connect(self.intrinsicsCalibrationRequested.emit)
+        row.addWidget(button, 0, Qt.AlignVCenter)
+
+        banner.hide()
+        return banner
 
     def _build_intrinsics_card(self) -> Card:
         card = Card(
@@ -752,6 +797,8 @@ class DataPage(QWidget):
         self.intrinsics_source_label.setStyleSheet(
             f"color: {color}; font-size: 9px;"
         )
+        if hasattr(self, "intrinsics_reminder"):
+            self.intrinsics_reminder.setVisible(source == "default")
 
     def intrinsics_payload(self) -> dict[str, Any]:
         try:

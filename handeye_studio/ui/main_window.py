@@ -269,7 +269,7 @@ class MainWindow(QMainWindow):
         )
         self.data_page.message.connect(self.show_toast)
 
-        self.detect_page.redetectRequested.connect(self.redetect)
+        self.detect_page.redetectRequested.connect(self._request_redetect)
         self.detect_page.solveRequested.connect(lambda: self.solve_calibration(True))
         self.detect_page.thresholdsChanged.connect(self._thresholds_changed)
         self.detect_page.exclusionChanged.connect(self._exclusion_changed)
@@ -284,7 +284,7 @@ class MainWindow(QMainWindow):
     def _install_shortcuts(self) -> None:
         bindings = [
             ("Ctrl+O", self.choose_dataset),
-            ("Ctrl+R", lambda: self.redetect(navigate_after=True)),
+            ("Ctrl+R", lambda: self._request_redetect(navigate_after=True)),
             ("Ctrl+E", self.export_result),
             ("F5", lambda: self.solve_calibration(True)),
             ("Ctrl+1", lambda: self.navigate(0)),
@@ -436,7 +436,10 @@ class MainWindow(QMainWindow):
             if self.state.dataset is not None:
                 try:
                     spec, K, dist = self.data_page.collect_config()
-                    self.apply_config({"board": spec, "K": K, "dist": dist})
+                    self.apply_config(
+                        {"board": spec, "K": K, "dist": dist},
+                        _skip_intrinsics_check=True,
+                    )
                 except Exception as exc:  # noqa: BLE001
                     QMessageBox.warning(self, "内参应用失败", str(exc))
 
@@ -481,9 +484,19 @@ class MainWindow(QMainWindow):
                 f"采集数据已保留在 {session.folder}", "warn", 3600
             )
 
-    def apply_config(self, config: dict) -> None:
+    def apply_config(
+        self, config: dict, *, _skip_intrinsics_check: bool = False
+    ) -> None:
         if self._busy:
             return
+        if not _skip_intrinsics_check and self.state.dataset is not None:
+            choice = self._ask_intrinsics("图像检测", allow_proceed=True)
+            if choice == "cancel":
+                return
+            if choice == "calibrate":
+                # The calibration dialog re-applies the config and re-detects.
+                self.open_intrinsics_dialog()
+                return
         self.state.board = config["board"]
         self.state.K = config["K"]
         self.state.dist = config["dist"]
@@ -570,9 +583,81 @@ class MainWindow(QMainWindow):
         if navigate_after:
             self.navigate(1)
 
+    def _ask_intrinsics(self, purpose: str, *, allow_proceed: bool) -> str:
+        """Ask the operator to determine camera intrinsics before using them.
+
+        Raw images are unaffected by intrinsics, but the board poses solved
+        from them (and therefore the hand-eye result) are not: a wrong K/dist
+        silently corrupts every detection.  This is why detection asks before
+        running, and why solving refuses to continue on built-in defaults.
+
+        Returns "ready" (nothing to ask), "proceed" (operator explicitly kept
+        the defaults, only offered while detecting), "calibrate" (open the
+        calibration dialog) or "cancel".
+        """
+        payload = self.data_page.intrinsics_payload()
+        if payload.get("ready"):
+            return "ready"
+        K = payload["K"]
+        size = f"{payload['width']}×{payload['height']}"
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("尚未确定相机内参")
+        if allow_proceed:
+            box.setText(f"{purpose}前需要先确定相机内参。")
+            box.setInformativeText(
+                f"当前使用的是内置默认内参（{size}，"
+                f"fx={K[0, 0]:.1f} px，fy={K[1, 1]:.1f} px）。"
+                "内参不参与成像，原始图片仍然可用；但它决定每张图的板卡位姿，"
+                "用默认值检测会让后续手眼结果明显偏差，之后必须用正确内参重新检测。\n\n"
+                "建议先「标定内参」，或载入已保存 / 数据集自带的内参。"
+            )
+        else:
+            box.setText(f"{purpose}前需要先确定相机内参。")
+            box.setInformativeText(
+                f"当前使用的是内置默认内参（{size}，"
+                f"fx={K[0, 0]:.1f} px，fy={K[1, 1]:.1f} px）。"
+                "用默认内参检测出的板卡位姿不正确，无法得到可信的手眼结果。\n\n"
+                "请先「标定内参」，或载入已保存 / 数据集自带的内参。"
+            )
+        calibrate = box.addButton("先去标定内参", QMessageBox.AcceptRole)
+        proceed = None
+        if allow_proceed:
+            proceed = box.addButton("仍用默认内参检测", QMessageBox.DestructiveRole)
+        cancel = box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(calibrate)
+        box.setEscapeButton(cancel)
+        box.exec_()
+        clicked = box.clickedButton()
+        if clicked is calibrate:
+            return "calibrate"
+        if proceed is not None and clicked is proceed:
+            return "proceed"
+        return "cancel"
+
+    def _request_redetect(self, *, navigate_after: bool = False) -> None:
+        """User-initiated detection: confirm intrinsics before using them."""
+        if self._busy:
+            return
+        choice = self._ask_intrinsics("图像检测", allow_proceed=True)
+        if choice == "cancel":
+            return
+        if choice == "calibrate":
+            # The calibration dialog re-applies the config and re-detects.
+            self.open_intrinsics_dialog()
+            return
+        self.redetect(navigate_after=navigate_after)
+
     def solve_calibration(self, go_to_results: bool) -> bool:
         if self._busy:
             return False
+        choice = self._ask_intrinsics("手眼标定", allow_proceed=False)
+        if choice == "cancel":
+            return False
+        if choice == "calibrate":
+            self.open_intrinsics_dialog()
+            if not self.data_page.intrinsics_payload().get("ready"):
+                return False
         if not self.state.can_solve():
             self.show_toast("至少需要 3 组有效位姿才能求解", "warn")
             if not go_to_results:
@@ -767,8 +852,11 @@ class MainWindow(QMainWindow):
         dataset = self.state.dataset
         total = len(dataset.samples) if dataset else 0
         valid = len(self.state.included_indices)
+        intrinsics_ready = bool(self.data_page.intrinsics_payload().get("ready"))
         if dataset is None:
             self.step_data.set_status("ready" if self.pages.currentIndex() == 0 else "none", "待载入")
+        elif not intrinsics_ready:
+            self.step_data.set_status("warn", "待定内参")
         else:
             self.step_data.set_status("done", "已载入")
         if dataset is None:

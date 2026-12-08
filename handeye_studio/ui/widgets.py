@@ -617,6 +617,12 @@ class StepItem(QFrame):
                 f"border: 1px solid {theme.LINE_HI}; border-radius: 15px; font-size: 10px; font-weight: 700;"
             )
             self.number_label.setText(f"{self.number:02d}")
+        elif self._state == "warn":
+            style = (
+                f"background: {theme.AMBER_WASH}; color: {theme.AMBER}; "
+                f"border: 1px solid #4C3B1D; border-radius: 15px; font-size: 10px; font-weight: 700;"
+            )
+            self.number_label.setText(f"{self.number:02d}")
         else:
             style = (
                 f"background: #0E1821; color: {theme.MUTED_DIM}; "

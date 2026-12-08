@@ -158,11 +158,15 @@ INTRINSICS_SUBDIR = Path("calibrations") / "intrinsics"
 
 
 def _camera_identity(payload: dict[str, Any]) -> str:
-    """Best-effort camera identity stored next to a calibration payload."""
+    """Device identity stored next to a calibration payload.
+
+    A display name alone is not enough: the saved library is auto-loaded at
+    startup and must be able to tell two cameras apart.
+    """
     camera = payload.get("camera")
     if not isinstance(camera, dict):
         return ""
-    for key in ("path", "serial", "device", "name"):
+    for key in ("path", "serial", "device"):
         value = camera.get(key)
         if value not in (None, ""):
             return str(value)
@@ -191,7 +195,9 @@ def camera_identity_matches(
     calibration as belonging to whatever device happens to be selected.
     """
     meta = meta or {}
-    expected = str(meta.get("path") or meta.get("serial") or "").strip()
+    expected = str(
+        meta.get("path") or meta.get("serial") or meta.get("device") or ""
+    ).strip()
     if not expected or not identifier:
         return False
     expected_backend = str(meta.get("backend") or "").strip()
@@ -278,7 +284,7 @@ def load_saved_intrinsics(path: str | Path) -> SavedIntrinsics:
     # hand-eye result (which embeds a camera matrix) or an unlabelled matrix
     # must never be accepted here: both would silently override the real
     # camera's intrinsics.  Files written by this app carry INTRINSICS_SOURCE;
-    # legacy/foreign files are accepted only when they name their camera.
+    # legacy/foreign files are accepted only when they identify their device.
     if payload.get("source") != INTRINSICS_SOURCE and (
         _looks_like_handeye_result(payload) or not _camera_identity(payload)
     ):
@@ -318,7 +324,9 @@ def load_saved_intrinsics(path: str | Path) -> SavedIntrinsics:
         width=int(width),
         height=int(height),
         camera_name=str(camera.get("name") or ""),
-        camera_path=str(camera.get("path") or camera.get("serial") or ""),
+        camera_path=str(
+            camera.get("path") or camera.get("serial") or camera.get("device") or ""
+        ),
         backend=str(camera.get("backend") or ""),
         rms_px=rms,
         created_at=str(payload.get("created_at") or ""),

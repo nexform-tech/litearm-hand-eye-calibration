@@ -628,6 +628,12 @@ class CaptureDialog(QDialog):
             return ""
         return str(device.path if device.backend == "uvc" else device.serial)
 
+    def _expected_device_path(self) -> str:
+        meta = self.intrinsics_meta or {}
+        return str(
+            meta.get("path") or meta.get("serial") or meta.get("device") or ""
+        ).strip()
+
     def _selected_device_matches_intrinsics(self) -> bool:
         """Strict match: saved intrinsics must name *this* camera.
 
@@ -644,12 +650,23 @@ class CaptureDialog(QDialog):
             self._selected_device_identifier(),
         )
 
+    def _intrinsics_must_match_device(self) -> bool:
+        """Saved / freshly calibrated intrinsics are device-bound.
+
+        Manually entered, dataset-provided or imported JSON intrinsics are
+        explicit user choices and keep the previous permissive behaviour.
+        """
+        return self.intrinsics_source in ("saved", "calibrated")
+
     def _intrinsics_from_other_device(self) -> bool:
-        """True only when the intrinsics explicitly name a different device."""
-        expected_path = str(self.intrinsics_meta.get("path") or "").strip()
-        device = self.camera_serial.currentData()
-        if not expected_path or not isinstance(device, CameraDevice):
+        """True when device-bound intrinsics cannot be verified for this camera."""
+        if not self._intrinsics_must_match_device():
             return False
+        device = self.camera_serial.currentData()
+        if not isinstance(device, CameraDevice):
+            return False
+        if not self._expected_device_path():
+            return True  # saved/calibrated but unlabelled: cannot verify
         return not self._selected_device_matches_intrinsics()
 
     def _refresh_cameras(self) -> None:
@@ -694,7 +711,7 @@ class CaptureDialog(QDialog):
         else:
             for device in devices:
                 self.camera_serial.addItem(device.label(), device)
-            expected_path = str(self.intrinsics_meta.get("path") or "")
+            expected_path = self._expected_device_path()
             if expected_path:
                 for i, device in enumerate(devices):
                     actual = device.path if device.backend == "uvc" else device.serial
@@ -739,7 +756,7 @@ class CaptureDialog(QDialog):
                 )
             if isinstance(device, CameraDevice) and self._page_intrinsics_valid():
                 if self._intrinsics_from_other_device():
-                    expected = self.intrinsics_meta.get("name") or self.intrinsics_meta.get("path") or "另一台相机"
+                    expected = self.intrinsics_meta.get("name") or self._expected_device_path() or "另一台相机"
                     self.camera_intrinsics_hint.setText(
                         f"当前内参属于 {expected}；请选择对应相机，或重新标定。"
                     )
@@ -800,7 +817,7 @@ class CaptureDialog(QDialog):
             )
             return
         if backend == "uvc" and self._intrinsics_from_other_device():
-            expected = self.intrinsics_meta.get("name") or self.intrinsics_meta.get("path") or "另一台相机"
+            expected = self.intrinsics_meta.get("name") or self._expected_device_path() or "另一台相机"
             self._set_message(
                 f"当前内参属于 {expected}，请选择对应相机或重新标定。", "warn"
             )
