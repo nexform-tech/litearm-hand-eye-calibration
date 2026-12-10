@@ -651,12 +651,12 @@ class CaptureDialog(QDialog):
         )
 
     def _intrinsics_must_match_device(self) -> bool:
-        """Saved / freshly calibrated intrinsics are device-bound.
+        """Freshly calibrated intrinsics are device-bound.
 
-        Manually entered, dataset-provided or imported JSON intrinsics are
-        explicit user choices and keep the previous permissive behaviour.
+        Manually entered, dataset-provided or JSON intrinsics are explicit
+        user choices and keep the previous permissive behaviour.
         """
-        return self.intrinsics_source in ("saved", "calibrated")
+        return self.intrinsics_source == "calibrated"
 
     def _intrinsics_from_other_device(self) -> bool:
         """True when device-bound intrinsics cannot be verified for this camera."""

@@ -94,7 +94,6 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._wire_signals()
         self._install_shortcuts()
-        self.data_page.auto_load_saved_intrinsics()
         self._refresh_all()
         self.navigate(0, initial=True)
         QTimer.singleShot(250, self._offer_demo_hint)
@@ -425,7 +424,6 @@ class MainWindow(QMainWindow):
                 rms=result_data.get("rms"),
             )
             path = result_data.get("path")
-            self.data_page.refresh_saved_intrinsics(path)
             self.show_toast(
                 f"相机内参已应用 · RMS {result_data['rms']:.3f} px",
                 "good",
@@ -610,7 +608,7 @@ class MainWindow(QMainWindow):
                 f"fx={K[0, 0]:.1f} px，fy={K[1, 1]:.1f} px）。"
                 "内参不参与成像，原始图片仍然可用；但它决定每张图的板卡位姿，"
                 "用默认值检测会让后续手眼结果明显偏差，之后必须用正确内参重新检测。\n\n"
-                "建议先「标定内参」，或载入已保存 / 数据集自带的内参。"
+                "建议先「标定内参」，或通过「选择 JSON」载入内参文件。"
             )
         else:
             box.setText(f"{purpose}前需要先确定相机内参。")
@@ -618,7 +616,7 @@ class MainWindow(QMainWindow):
                 f"当前使用的是内置默认内参（{size}，"
                 f"fx={K[0, 0]:.1f} px，fy={K[1, 1]:.1f} px）。"
                 "用默认内参检测出的板卡位姿不正确，无法得到可信的手眼结果。\n\n"
-                "请先「标定内参」，或载入已保存 / 数据集自带的内参。"
+                "请先「标定内参」，或通过「选择 JSON」载入内参文件。"
             )
         calibrate = box.addButton("先去标定内参", QMessageBox.AcceptRole)
         proceed = None

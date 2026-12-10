@@ -37,12 +37,7 @@ from ..core.boards import (
     render_board_image,
 )
 from ..core.dataset import MODE_EYE_IN_HAND, MODE_LABELS, Dataset, parse_intrinsics
-from ..core.intrinsics import (
-    SavedIntrinsics,
-    default_intrinsics_dir,
-    list_saved_intrinsics,
-    load_saved_intrinsics,
-)
+from ..core.intrinsics import default_intrinsics_dir, load_saved_intrinsics
 from . import theme
 from .widgets import (
     Card,
@@ -165,7 +160,6 @@ class DataPage(QWidget):
         self._intrinsics_source = "default"
         self._intrinsics_meta: dict[str, Any] | None = None
         self._calibration_rms: float | None = None
-        self._saved_intrinsics: list[SavedIntrinsics] = []
         self._preview_timer = QTimer(self)
         self._preview_timer.setSingleShot(True)
         self._preview_timer.timeout.connect(self._refresh_preview)
@@ -191,6 +185,7 @@ class DataPage(QWidget):
         self.header.add_action(self.header_capture)
         self.apply_button = QPushButton("应用配置并检测")
         self.apply_button.setProperty("variant", "primary")
+        self.apply_button.setIcon(QIcon(glyph_pixmap("check", "#061410", 15)))
         self.apply_button.setCursor(Qt.PointingHandCursor)
         self.apply_button.clicked.connect(self._on_apply)
         self.header.add_action(self.apply_button)
@@ -203,28 +198,26 @@ class DataPage(QWidget):
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
 
-        grid = QHBoxLayout(content)
-        grid.setContentsMargins(0, 0, 2, 0)
-        grid.setSpacing(14)
-        left = QVBoxLayout()
-        left.setSpacing(14)
-        right = QVBoxLayout()
-        right.setSpacing(14)
-        grid.addLayout(left, 52)
-        grid.addLayout(right, 48)
+        grid = QGridLayout(content)
+        grid.setContentsMargins(0, 0, 10, 10)
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(14)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
 
-        left.addWidget(self._build_dataset_card())
+        grid.addWidget(self._build_dataset_card(), 0, 0)
+        grid.addWidget(self._build_mode_card(), 0, 1)
+
+        intrinsics_cell = QVBoxLayout()
+        intrinsics_cell.setSpacing(14)
         self.intrinsics_reminder = self._build_intrinsics_reminder()
-        left.addWidget(self.intrinsics_reminder)
-        left.addWidget(self._build_intrinsics_card())
-        left.addWidget(self._build_capture_card())
-        left.addStretch(1)
+        intrinsics_cell.addWidget(self.intrinsics_reminder)
+        intrinsics_cell.addWidget(self._build_intrinsics_card(), 1)
+        grid.addLayout(intrinsics_cell, 1, 0)
 
-        right.addWidget(self._build_mode_card())
-        right.addWidget(self._build_board_card())
-        right.addStretch(1)
+        grid.addWidget(self._build_board_card(), 1, 1)
+        grid.setRowStretch(2, 1)
 
-        self.refresh_saved_intrinsics()
         self.set_mode(self.mode)
         self._refresh_preview()
 
@@ -232,12 +225,13 @@ class DataPage(QWidget):
     def _build_dataset_card(self) -> Card:
         card = Card(
             "数据集",
-            "每个样本包含一张图像和同一时刻的 T_base_flange（法兰在机器人基座中的位姿）。",
+            "每个样本含图像与同一时刻的法兰位姿 T_base_flange。",
         )
         self.dropzone = DatasetDropZone()
         self.dropzone.browseRequested.connect(self.browseRequested.emit)
         self.dropzone.pathDropped.connect(self.pathDropped.emit)
         card.body.addWidget(self.dropzone)
+        card.body.addStretch(1)
 
         demo_row = QHBoxLayout()
         demo_row.setSpacing(7)
@@ -281,39 +275,6 @@ class DataPage(QWidget):
         card.body.addWidget(self.warning_label)
         return card
 
-    def _build_capture_card(self) -> QFrame:
-        card = QFrame()
-        card.setProperty("card", True)
-        row = QHBoxLayout(card)
-        row.setContentsMargins(16, 12, 14, 12)
-        row.setSpacing(11)
-        icon = QLabel()
-        icon.setPixmap(glyph_pixmap("camera", theme.ACCENT, 28))
-        icon.setFixedSize(32, 32)
-        row.addWidget(icon, 0, Qt.AlignVCenter)
-        text = QVBoxLayout()
-        text.setSpacing(2)
-        title = QLabel("现场采集")
-        title.setStyleSheet(
-            f"color: {theme.TEXT}; font-size: 12px; font-weight: 600;"
-        )
-        subtitle = QLabel(
-            "连接 LiteArm 机械臂与 RealSense / USB 相机，直接采集图像和末端位姿。"
-        )
-        subtitle.setWordWrap(True)
-        subtitle.setStyleSheet(f"color: {theme.MUTED}; font-size: 9px;")
-        text.addWidget(title)
-        text.addWidget(subtitle)
-        row.addLayout(text, 1)
-        self.open_capture_button = QPushButton("打开采集台")
-        self.open_capture_button.setIcon(
-            QIcon(glyph_pixmap("camera", theme.TEXT_SOFT, 15))
-        )
-        self.open_capture_button.setCursor(Qt.PointingHandCursor)
-        self.open_capture_button.clicked.connect(self.captureRequested.emit)
-        row.addWidget(self.open_capture_button, 0, Qt.AlignVCenter)
-        return card
-
     def _build_mode_card(self) -> Card:
         card = Card("标定方式")
         self.mode_badge = badge("EYE-IN-HAND", "accent")
@@ -329,6 +290,7 @@ class DataPage(QWidget):
         self.mode_checks = QHBoxLayout()
         self.mode_checks.setSpacing(6)
         card.body.addLayout(self.mode_checks)
+        card.body.addStretch(1)
         return card
 
     def _build_intrinsics_reminder(self) -> QFrame:
@@ -358,7 +320,7 @@ class DataPage(QWidget):
         text = QLabel(
             "<b>手眼标定前请先确定相机内参。</b>"
             "当前仍在使用默认内参，直接检测 / 求解会得到不可靠的结果。"
-            "请先标定内参，或载入已保存 / 数据集自带的内参。"
+            "请先标定内参，或通过「选择 JSON」载入内参文件。"
         )
         text.setWordWrap(True)
         text.setTextFormat(Qt.RichText)
@@ -377,45 +339,21 @@ class DataPage(QWidget):
     def _build_intrinsics_card(self) -> Card:
         card = Card(
             "相机内参",
-            "像素单位。可在现场用标定板标定，或从 JSON 读取；纯针孔模型可把畸变系数全部填 0。",
+            "像素单位。可现场标定，或用「选择 JSON」载入。",
         )
         calib_btn = QPushButton("标定内参")
         calib_btn.setProperty("variant", "ghost")
         calib_btn.setProperty("small", True)
-        calib_btn.setIcon(QIcon(glyph_pixmap("camera", theme.ACCENT, 14)))
         calib_btn.setCursor(Qt.PointingHandCursor)
         calib_btn.clicked.connect(self.intrinsicsCalibrationRequested.emit)
         card.header_actions.addWidget(calib_btn)
-        load_btn = QPushButton("从 JSON 读取")
+        load_btn = QPushButton("选择 JSON")
         load_btn.setProperty("variant", "ghost")
         load_btn.setProperty("small", True)
+        load_btn.setToolTip("每次选择内参时从 JSON 文件载入")
         load_btn.setCursor(Qt.PointingHandCursor)
         load_btn.clicked.connect(self._load_intrinsics)
         card.header_actions.addWidget(load_btn)
-
-        saved_row = QHBoxLayout()
-        saved_row.setSpacing(7)
-        saved_label = QLabel("已保存")
-        saved_label.setStyleSheet(f"color: {theme.MUTED}; font-size: 10px;")
-        saved_row.addWidget(saved_label)
-        self.saved_intrinsics_combo = QComboBox()
-        self.saved_intrinsics_combo.setMinimumWidth(220)
-        self.saved_intrinsics_combo.setSizeAdjustPolicy(
-            QComboBox.AdjustToMinimumContentsLengthWithIcon
-        )
-        self.saved_intrinsics_combo.setMinimumContentsLength(24)
-        self.saved_intrinsics_combo.currentIndexChanged.connect(
-            self._saved_intrinsics_changed
-        )
-        saved_row.addWidget(self.saved_intrinsics_combo, 1)
-        self.saved_intrinsics_button = QPushButton("载入")
-        self.saved_intrinsics_button.setProperty("variant", "small")
-        self.saved_intrinsics_button.setCursor(Qt.PointingHandCursor)
-        self.saved_intrinsics_button.clicked.connect(
-            self._load_selected_saved_intrinsics
-        )
-        saved_row.addWidget(self.saved_intrinsics_button)
-        card.body.addLayout(saved_row)
 
         self.fx = _dspin(1, 100000, 600, decimals=2, width=80, step=10)
         self.fy = _dspin(1, 100000, 600, decimals=2, width=80, step=10)
@@ -442,6 +380,7 @@ class DataPage(QWidget):
         row2.addWidget(_field("图像宽度 px", self.img_w), 1)
         row2.addWidget(_field("图像高度 px", self.img_h), 1)
         self.intr_badge = badge("针孔 / 5 参数", "neutral")
+        self.intr_badge.setToolTip("纯针孔模型可把畸变系数全部填 0")
         holder = QWidget()
         hb = QVBoxLayout(holder)
         hb.setContentsMargins(0, 0, 0, 0)
@@ -466,6 +405,7 @@ class DataPage(QWidget):
             box.valueChanged.connect(self._intrinsics_field_edited)
             dist_row.addWidget(box, 1)
         card.body.addLayout(dist_row)
+        card.body.addStretch(1)
         self.intrinsics_source_label = QLabel("")
         self.intrinsics_source_label.setWordWrap(True)
         card.body.addWidget(self.intrinsics_source_label)
@@ -475,7 +415,7 @@ class DataPage(QWidget):
     def _build_board_card(self) -> Card:
         card = Card(
             "标定板",
-            "方格 / 标记尺寸请输入打印后的实测值。板卡参数错误会直接表现为残差偏大。",
+            "尺寸请输入打印后的实测值；参数错误会直接放大残差。",
         )
         load_btn = QPushButton("载入 JSON")
         load_btn.setProperty("variant", "ghost")
@@ -515,8 +455,8 @@ class DataPage(QWidget):
         self.board_type.setSizeAdjustPolicy(
             QComboBox.AdjustToMinimumContentsLengthWithIcon
         )
-        self.board_type.setMinimumContentsLength(8)
-        self.board_type.setMinimumWidth(88)
+        self.board_type.setMinimumContentsLength(10)
+        self.board_type.setMinimumWidth(104)
         self.board_type.currentIndexChanged.connect(self._board_type_changed)
         type_row.addWidget(_field("板卡类型", self.board_type), 1)
         self.dictionary = QComboBox()
@@ -525,8 +465,8 @@ class DataPage(QWidget):
         self.dictionary.setSizeAdjustPolicy(
             QComboBox.AdjustToMinimumContentsLengthWithIcon
         )
-        self.dictionary.setMinimumContentsLength(10)
-        self.dictionary.setMinimumWidth(92)
+        self.dictionary.setMinimumContentsLength(14)
+        self.dictionary.setMinimumWidth(142)
         self.dictionary.currentTextChanged.connect(self._board_value_edited)
         type_row.addWidget(_field("ArUco 字典", self.dictionary), 1)
         form_box.addLayout(type_row)
@@ -571,6 +511,7 @@ class DataPage(QWidget):
         main_row.addLayout(preview_col, 0)
         main_row.addLayout(form_box, 1)
         card.body.addLayout(main_row)
+        card.body.addStretch(1)
         return card
 
     def _build_charuco_form(self) -> QWidget:
@@ -764,25 +705,19 @@ class DataPage(QWidget):
                 else ""
             )
             text = f"已标定内参 · {name} · {size}{rms}"
-        elif source == "saved":
-            color = theme.ACCENT
-            meta = self._intrinsics_meta or {}
-            name = meta.get("name") or meta.get("path") or "相机"
-            size = f"{self.img_w.value()}×{self.img_h.value()}"
-            rms = (
-                f" · RMS {self._calibration_rms:.3f} px"
-                if self._calibration_rms is not None
-                else ""
-            )
-            text = f"内参来源：已保存 · {name} · {size}{rms}"
         elif source == "json":
             color = theme.ACCENT
             meta = self._intrinsics_meta or {}
             name = meta.get("name") or meta.get("path")
             prefix = f" · {name}" if name else ""
+            rms = (
+                f" · RMS {self._calibration_rms:.3f} px"
+                if self._calibration_rms is not None
+                else ""
+            )
             text = (
                 f"内参来源：JSON{prefix} · "
-                f"{self.img_w.value()}×{self.img_h.value()}"
+                f"{self.img_w.value()}×{self.img_h.value()}{rms}"
             )
         elif source == "dataset":
             color = theme.MUTED
@@ -792,7 +727,7 @@ class DataPage(QWidget):
             text = "内参来源：手动输入 · 建议用标定板复核"
         else:
             color = theme.AMBER
-            text = "内参来源：默认值 · 请先“标定内参”或从 JSON 读取"
+            text = "内参来源：默认值 · 请先“标定内参”或“选择 JSON”"
         self.intrinsics_source_label.setText(text)
         self.intrinsics_source_label.setStyleSheet(
             f"color: {color}; font-size: 9px;"
@@ -840,106 +775,57 @@ class DataPage(QWidget):
         )
         self._mark_config_dirty()
 
-    def refresh_saved_intrinsics(self, select_path: str | Path | None = None) -> None:
-        """Reload the list of intrinsics saved under ``calibrations/intrinsics``."""
-        if not hasattr(self, "saved_intrinsics_combo"):
-            return
-        folder = default_intrinsics_dir(self.project_root)
-        records = list_saved_intrinsics(folder)
-        self._saved_intrinsics = records
-        combo = self.saved_intrinsics_combo
-        combo.blockSignals(True)
-        combo.clear()
-        if records:
-            target = (
-                str(Path(select_path).expanduser().resolve())
-                if select_path is not None
-                else None
-            )
-            chosen = 0
-            for index, record in enumerate(records):
-                combo.addItem(record.label, str(record.path))
-                combo.setItemData(index, str(record.path), Qt.ToolTipRole)
-                if target is not None and str(record.path) == target:
-                    chosen = index
-            combo.setCurrentIndex(chosen)
-        else:
-            combo.addItem("暂无已保存的内参", None)
-        combo.blockSignals(False)
-        combo.setToolTip(f"已保存内参目录：{folder}")
-        combo.setEnabled(bool(records))
-        self.saved_intrinsics_button.setEnabled(bool(records))
-        self._saved_intrinsics_changed(combo.currentIndex())
-
-    def auto_load_saved_intrinsics(self) -> bool:
-        """Load the newest saved calibration while the fields are still default."""
-        if self._intrinsics_source != "default" or not self._saved_intrinsics:
-            return False
-        self._apply_saved_intrinsics(self._saved_intrinsics[0], announce=True)
-        return True
-
-    def _saved_intrinsics_changed(self, _index: int) -> None:
-        if hasattr(self, "saved_intrinsics_button"):
-            self.saved_intrinsics_button.setEnabled(
-                self.saved_intrinsics_combo.currentData() is not None
-            )
-
-    def _load_selected_saved_intrinsics(self) -> None:
-        path = self.saved_intrinsics_combo.currentData()
-        if not path:
-            return
-        try:
-            record = load_saved_intrinsics(path)
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "内参读取失败", str(exc))
-            self.refresh_saved_intrinsics()
-            return
-        self._apply_saved_intrinsics(record, announce=True)
-
-    def _apply_saved_intrinsics(
-        self, record: SavedIntrinsics, *, announce: bool = False
-    ) -> None:
-        self.set_intrinsics(
-            record.K,
-            record.dist,
-            record.width,
-            record.height,
-            source="saved",
-            meta=record.camera_meta(),
-            rms=record.rms_px,
-        )
-        self._mark_config_dirty()
-        if announce:
-            self.message.emit(f"已载入已保存内参：{record.label}", "good")
-
     def _load_intrinsics(self) -> None:
+        """Load camera intrinsics from a JSON file chosen on every use."""
+        folder = default_intrinsics_dir(self.project_root)
+        start_dir = folder if folder.is_dir() else Path.home()
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "读取相机内参",
-            str(Path.home()),
+            "选择相机内参 JSON",
+            str(start_dir),
             "Calibration (*.json *.yaml *.yml);;All files (*)",
         )
         if not path:
             return
         try:
-            doc = self._load_structured_file(path)
-            K, dist, width, height = parse_intrinsics(doc)
-            if K is None or dist is None:
-                raise ValueError("文件中没有可识别的相机矩阵 / 畸变系数")
-            meta = None
-            if isinstance(doc, dict):
-                camera = doc.get("camera")
-                if isinstance(camera, dict):
-                    meta = {
-                        "backend": camera.get("backend"),
-                        "name": camera.get("name"),
-                        "path": camera.get("path") or camera.get("serial"),
-                    }
+            # Files written by this app (or carrying a camera identity) go
+            # through the saved-intrinsics reader so RMS and device metadata
+            # survive; anything else falls back to a plain matrix/dist parse.
+            try:
+                record = load_saved_intrinsics(path)
+            except (OSError, ValueError, TypeError):
+                record = None
+            if record is not None:
+                K, dist, width, height = (
+                    record.K,
+                    record.dist,
+                    record.width,
+                    record.height,
+                )
+                meta = record.camera_meta()
+                rms = record.rms_px
+            else:
+                doc = self._load_structured_file(path)
+                K, dist, width, height = parse_intrinsics(doc)
+                if K is None or dist is None:
+                    raise ValueError("文件中没有可识别的相机矩阵 / 畸变系数")
+                meta = None
+                if isinstance(doc, dict):
+                    camera = doc.get("camera")
+                    if isinstance(camera, dict):
+                        meta = {
+                            "backend": camera.get("backend"),
+                            "name": camera.get("name"),
+                            "path": camera.get("path") or camera.get("serial"),
+                        }
+                rms = None
             self.set_intrinsics(
-                K, dist, width, height, source="json", meta=meta
+                K, dist, width, height, source="json", meta=meta, rms=rms
             )
             self._mark_config_dirty()
-            self.message.emit("相机内参已载入，点击应用后生效", "good")
+            self.message.emit(
+                f"相机内参已载入：{Path(path).name}，点击应用后生效", "good"
+            )
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, "内参读取失败", str(exc))
 

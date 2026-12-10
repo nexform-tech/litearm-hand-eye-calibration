@@ -1061,7 +1061,7 @@ class DatasetDropZone(QFrame):
             f"color: {theme.TEXT}; font-size: 13px; font-weight: 600;"
         )
         self.subtitle = QLabel(
-            "或点击选择文件夹 · 支持 capture.json、poses.csv 与自定义 manifest"
+            "或点击选择文件夹 · 支持 capture.json、poses.csv、manifest"
         )
         self.subtitle.setStyleSheet(f"color: {theme.MUTED_DIM}; font-size: 10px;")
         self.subtitle.setWordWrap(True)
@@ -1108,7 +1108,7 @@ class DatasetDropZone(QFrame):
         self._loaded = False
         self.title.setText("拖入数据集文件夹")
         self.subtitle.setText(
-            "或点击选择文件夹 · 支持 capture.json、poses.csv 与自定义 manifest"
+            "或点击选择文件夹 · 支持 capture.json、poses.csv、manifest"
         )
         self.meta.setText("")
         self.icon_holder.setPixmap(glyph_pixmap("folder", theme.MUTED, 30))
