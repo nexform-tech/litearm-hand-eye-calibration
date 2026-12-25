@@ -56,10 +56,10 @@ for _font_name in (
 rcParams["axes.unicode_minus"] = False
 
 MPL_BG = theme.SURFACE
-MPL_PANEL = "#0C141D"
+MPL_PANEL = "#F4F7FB"
 MPL_TEXT = theme.TEXT_SOFT
 MPL_MUTED = theme.MUTED
-MPL_GRID = "#22303D"
+MPL_GRID = "#E4E9F0"
 
 
 def _soften_axes(ax) -> None:
@@ -143,7 +143,7 @@ class ResidualChart(FigureCanvasQTAgg):
             x, residual_mm, width=0.68, color=theme.ACCENT, edgecolor="none", zorder=3
         )
         ax2.bar(
-            x, residual_deg, width=0.68, color=theme.BLUE, edgecolor="none", zorder=3
+            x, residual_deg, width=0.68, color=theme.ROTATION, edgecolor="none", zorder=3
         )
         ax1.axhline(
             med_mm,
@@ -155,7 +155,7 @@ class ResidualChart(FigureCanvasQTAgg):
         )
         ax2.axhline(
             med_deg,
-            color=theme.BLUE,
+            color=theme.ROTATION,
             linewidth=0.9,
             linestyle=(0, (4, 3)),
             alpha=0.6,
@@ -317,8 +317,8 @@ class Scene3D(QWidget):
         p.setRenderHint(QPainter.TextAntialiasing)
         rect = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
         grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        grad.setColorAt(0.0, QColor("#111D27"))
-        grad.setColorAt(1.0, QColor("#0A1118"))
+        grad.setColorAt(0.0, QColor("#F4F7FB"))
+        grad.setColorAt(1.0, QColor("#F4F7FB"))
         p.fillRect(self.rect(), grad)
         if self._solution is None or self._board is None or not self._poses:
             self._draw_empty(p)
@@ -612,7 +612,7 @@ class Scene3D(QWidget):
                 p.drawEllipse(pt, 3.2, 3.2)
             else:
                 p.setPen(Qt.NoPen)
-                p.setBrush(_color("#6F8396", 145))
+                p.setBrush(_color("#64748B", 145))
                 p.drawEllipse(pt, 2.1, 2.1)
 
     def _draw_board(
@@ -639,9 +639,9 @@ class Scene3D(QWidget):
         # In-plane axes.
         x_end = project(T[:3, 3] + T[:3, 0] * board_w * 0.24)
         y_end = project(T[:3, 3] + T[:3, 1] * board_h * 0.24)
-        p.setPen(QPen(_color("#FF7777", 170), 1.0))
+        p.setPen(QPen(_color("#C62B30", 170), 1.0))
         p.drawLine(start, x_end)
-        p.setPen(QPen(_color("#74E5B3", 170), 1.0))
+        p.setPen(QPen(_color("#137A44", 170), 1.0))
         p.drawLine(start, y_end)
 
     def _draw_camera(
@@ -678,9 +678,9 @@ class Scene3D(QWidget):
         project, *_ = projection
         origin = project(np.zeros(3))
         axes = [
-            (np.array([length, 0.0, 0.0]), "#FF6B6B"),
-            (np.array([0.0, length, 0.0]), "#6EE7B7"),
-            (np.array([0.0, 0.0, length]), "#5A9CFF"),
+            (np.array([length, 0.0, 0.0]), "#C62B30"),
+            (np.array([0.0, length, 0.0]), "#137A44"),
+            (np.array([0.0, 0.0, length]), "#2563EB"),
         ]
         for vec, color in axes:
             self._arrow(p, origin, project(vec), _color(color, 235), 1.9, head=6.0)
@@ -744,7 +744,7 @@ class Scene3D(QWidget):
             y = self.height() - height - 6
         rect = QRectF(x, y, width, height)
         p.setPen(QPen(_color(color, 90), 0.8))
-        p.setBrush(_color("#081016", 222))
+        p.setBrush(_color("#FFFFFF", 222))
         p.drawRoundedRect(rect, 4, 4)
         p.setFont(font)
         p.setPen(QColor(color))
@@ -757,7 +757,7 @@ class Scene3D(QWidget):
         metrics = QFontMetricsF(font)
         items = [
             (theme.TEXT, "基座", "line"),
-            ("#6F8396", "末端", "dot"),
+            ("#64748B", "末端", "dot"),
             (theme.BLUE, "相机", "line"),
             (theme.ACCENT, "标定板", "patch"),
         ]

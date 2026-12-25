@@ -62,7 +62,7 @@ class ResultsPage(QWidget):
         outer.setSpacing(14)
 
         self.header = PageHeader(
-            "STEP 03 / SOLVE",
+            "STEP 04 / SOLVE",
             "求解与导出",
             "使用同一批有效视角比较 5 种手眼标定方法。导出结果包含变换矩阵、内参、残差和逐姿态数据。",
         )
@@ -75,7 +75,7 @@ class ResultsPage(QWidget):
         self.resolve_button.clicked.connect(self.resolveRequested.emit)
         self.header.add_action(self.resolve_button)
         self.export_button = QPushButton("导出结果")
-        self.export_button.setIcon(QIcon(glyph_pixmap("download", "#06201C", 16)))
+        self.export_button.setIcon(QIcon(glyph_pixmap("download", "#FFFFFF", 16)))
         self.export_button.setProperty("variant", "primary")
         self.export_button.setCursor(Qt.PointingHandCursor)
         self.export_button.clicked.connect(self.exportRequested.emit)
@@ -88,7 +88,7 @@ class ResultsPage(QWidget):
             "还没有标定结果",
             "先载入数据并完成图像检测，再求解手眼变换。",
             icon="grid",
-            action_text="前往数据与板卡",
+            action_text="前往标定准备",
         )
         self.empty.action.clicked.connect(self._empty_action)
         self.stack.addWidget(self.empty)
@@ -113,7 +113,7 @@ class ResultsPage(QWidget):
             "平移中位误差", "mm", "逐姿态重投影一致性", accent=theme.ACCENT
         )
         self.metric_deg = MetricCard(
-            "旋转中位误差", "°", "姿态误差中位数", accent=theme.BLUE
+            "旋转中位误差", "°", "姿态误差中位数", accent=theme.ROTATION
         )
         self.metric_max = MetricCard(
             "最大平移误差", "mm", "用于发现异常视角", accent=theme.AMBER
@@ -280,7 +280,7 @@ class ResultsPage(QWidget):
                 self.empty.set_content(
                     "还没有标定数据",
                     "先载入数据集并完成图像检测，再求解手眼变换。",
-                    "前往数据与板卡",
+                    "前往标定准备",
                 )
             self.residual_chart.clear_view()
             self.scene.clear_view()

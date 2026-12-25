@@ -37,9 +37,11 @@ from ..core.hardware import (
     CameraIntrinsics,
     list_cameras_for_backend,
     preferred_resolution,
+    orbbec_available,
     realsense_available,
 )
 from ..core.intrinsics import (
+    uvc_identity,
     IntrinsicResult,
     build_intrinsics_payload,
     calibrate_camera_intrinsics,
@@ -137,11 +139,15 @@ class IntrinsicsDialog(QDialog):
             self._current_backend() == "realsense"
             and self.camera_device.currentData() is None
         ):
-            try:
-                if list_cameras_for_backend("uvc"):
-                    self.camera_backend.setCurrentIndex(1)
-            except Exception:
-                pass
+            for fallback in ("orbbec", "uvc"):
+                try:
+                    if list_cameras_for_backend(fallback):
+                        index = self.camera_backend.findData(fallback)
+                        if index >= 0:
+                            self.camera_backend.setCurrentIndex(index)
+                        break
+                except Exception:
+                    continue
         self._update_actions()
         self._update_hint()
 
@@ -223,7 +229,7 @@ class IntrinsicsDialog(QDialog):
         self.camera_warning.setWordWrap(True)
         self.camera_warning.setStyleSheet(
             f"color: {theme.AMBER}; background: {theme.AMBER_WASH}; "
-            "border: 1px solid #4C3B1D; border-radius: 6px; padding: 5px 8px; "
+            "border: 1px solid #F2C86B; border-radius: 6px; padding: 5px 8px; "
             "font-size: 9px;"
         )
         self.camera_warning.hide()
@@ -278,6 +284,7 @@ class IntrinsicsDialog(QDialog):
         self.camera_backend = QComboBox()
         self.camera_backend.addItem("Intel RealSense", "realsense")
         self.camera_backend.addItem("USB 相机 / UVC", "uvc")
+        self.camera_backend.addItem("Orbbec（Gemini 等）", "orbbec")
         self.camera_backend.currentIndexChanged.connect(self._backend_changed)
         card.body.addWidget(self.camera_backend)
 
@@ -381,7 +388,7 @@ class IntrinsicsDialog(QDialog):
         self.capture_button = QPushButton("采集当前视角")
         self.capture_button.setObjectName("intrinsics_capture")
         self.capture_button.setProperty("variant", "primary")
-        self.capture_button.setIcon(QIcon(glyph_pixmap("camera", "#06201C", 18)))
+        self.capture_button.setIcon(QIcon(glyph_pixmap("camera", "#FFFFFF", 18)))
         self.capture_button.setMinimumSize(174, 40)
         self.capture_button.clicked.connect(self._capture_view)
         layout.addWidget(self.capture_button)
@@ -416,7 +423,7 @@ class IntrinsicsDialog(QDialog):
         self.camera_resolution.blockSignals(True)
         self.camera_resolution.clear()
         sizes: list[tuple[int, int]]
-        if backend == "uvc" and isinstance(device, CameraDevice):
+        if backend in ("uvc", "orbbec") and isinstance(device, CameraDevice):
             sizes = list(device.resolutions)
         else:
             sizes = [(640, 480), (848, 480), (960, 540), (1280, 720)]
@@ -458,9 +465,19 @@ class IntrinsicsDialog(QDialog):
             self.camera_hint.setText("安装 pyrealsense2 后可标定 RealSense 内参。")
             self.camera_badge.setText("不可用")
             self.camera_badge.set_tone("bad")
+        elif backend == "orbbec" and not orbbec_available():
+            self.camera_device.addItem("未安装 pyorbbecsdk", None)
+            self.camera_hint.setText(
+                "安装 Orbbec Python SDK（pyorbbecsdk）后可连接相机。"
+            )
+            self.camera_badge.setText("不可用")
+            self.camera_badge.set_tone("bad")
         elif not devices:
             self.camera_device.addItem(
-                "未发现 UVC 相机" if backend == "uvc" else "未发现 RealSense",
+                {
+                    "uvc": "未发现 UVC 相机",
+                    "orbbec": "未发现 Orbbec 相机",
+                }.get(backend, "未发现 RealSense"),
                 None,
             )
             self.camera_hint.setText("检查相机连接和访问权限。")
@@ -653,7 +670,7 @@ class IntrinsicsDialog(QDialog):
             self._last_detect_at = now
             try:
                 self._latest_corr = detect_board_points(
-                    frame, self.board, min_corners=4
+                    frame, self.board if self._views else None, min_corners=4
                 )
             except Exception:
                 self._latest_corr = None
@@ -680,7 +697,7 @@ class IntrinsicsDialog(QDialog):
         enough = corr.n_corners >= MIN_CORNERS
         self.detect_badge.setText("板卡可用" if enough else "角点不足")
         self.detect_badge.set_tone("good" if enough else "warn")
-        self.corners_badge.setText(f"{corr.n_corners} 角点")
+        self.corners_badge.setText(f"{corr.board.layout_name} · {corr.n_corners}/{corr.board.corner_count} 角点")
         self.corners_badge.set_tone("good" if enough else "warn")
 
     # --------------------------------------------------------------- views
@@ -691,7 +708,7 @@ class IntrinsicsDialog(QDialog):
         corr = None
         try:
             corr = detect_board_points(
-                self._latest_frame, self.board, min_corners=MIN_CORNERS
+                self._latest_frame, self.board if self._views else None, min_corners=MIN_CORNERS
             )
         except Exception:
             corr = None
@@ -700,13 +717,14 @@ class IntrinsicsDialog(QDialog):
                 f"未检测到至少 {MIN_CORNERS} 个角点，拒绝采集", "warn"
             )
             return
+        self.board = corr.board
         image = self._latest_frame.copy()
         self._views.append(_IntrinsicView(corr=corr, image=image))
         self._add_thumbnail(image, corr)
         self._invalidate_result()
         self._refresh_view_state()
         self._set_message(
-            f"已采集第 {len(self._views)} 张 · {corr.n_corners} 角点", "good"
+            f"已采集第 {len(self._views)} 张 · {corr.board.layout_name} · {corr.n_corners}/{corr.board.corner_count} 角点", "good"
         )
         self._update_actions()
         self._update_hint()
@@ -872,6 +890,8 @@ class IntrinsicsDialog(QDialog):
         payload["camera"]["name"] = self._camera_name
         payload["camera"]["path"] = self._camera_path
         payload["camera"]["backend"] = self._camera_backend_used
+        if self._camera_backend_used == "uvc":
+            payload["camera"]["uvc_id"] = uvc_identity(self._camera_path)
         try:
             written = save_intrinsics_payload(
                 self.project_root,
@@ -946,7 +966,7 @@ class IntrinsicsDialog(QDialog):
         if not self._camera_connected:
             self.action_hint.setText("连接相机后可采集标定图像。")
         elif self._latest_corr is None:
-            self.action_hint.setText("画面中未检测到标定板，请调整板卡或相机。")
+            self.action_hint.setText("请让整板正对相机、靠近并对焦，避开反光。")
         elif self._latest_corr.n_corners < MIN_CORNERS:
             self.action_hint.setText(f"角点不足：需要至少 {MIN_CORNERS} 个。")
         elif len(self._views) < MIN_VIEWS:

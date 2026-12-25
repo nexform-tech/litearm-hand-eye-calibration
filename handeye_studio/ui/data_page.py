@@ -6,39 +6,36 @@ import json
 from pathlib import Path
 from typing import Any
 
-import cv2
 import numpy as np
 import yaml
-from PyQt5.QtCore import Qt, QTimer, pyqtSignal
+from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtGui import QIcon, QPixmap
 from PyQt5.QtWidgets import (
-    QAbstractSpinBox,
-    QCheckBox,
-    QComboBox,
-    QDoubleSpinBox,
     QFileDialog,
-    QFrame,
+    QComboBox,
+    QSizePolicy,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QMessageBox,
     QPushButton,
     QScrollArea,
-    QSpinBox,
-    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from ..core.boards import (
-    BOARD_TYPES,
-    DICTIONARIES,
     BoardSpec,
     render_board_image,
 )
 from ..core.dataset import MODE_EYE_IN_HAND, MODE_LABELS, Dataset, parse_intrinsics
-from ..core.intrinsics import default_intrinsics_dir, load_saved_intrinsics
+from ..core.hardware import preferred_resolution
+from ..core.intrinsics import (
+    camera_identity_matches, default_intrinsics_dir, list_saved_intrinsics,
+    load_saved_intrinsics, match_saved, validate_model,
+)
 from . import theme
+from .standard_board import export_pdf
 from .widgets import (
     Card,
     DatasetDropZone,
@@ -48,92 +45,6 @@ from .widgets import (
     glyph_pixmap,
 )
 
-PRESETS = [
-    (
-        "A4 ChArUco · 7×5 · 30/22 mm",
-        dict(
-            board_type="charuco",
-            squares_x=7,
-            squares_y=5,
-            square_length_m=0.030,
-            marker_length_m=0.022,
-            dictionary="DICT_5X5_1000",
-            legacy_pattern=False,
-        ),
-    ),
-    (
-        "ChArUco · 6×6 · 30/22.5 mm",
-        dict(
-            board_type="charuco",
-            squares_x=6,
-            squares_y=6,
-            square_length_m=0.030,
-            marker_length_m=0.0225,
-            dictionary="DICT_4X4_50",
-            legacy_pattern=False,
-        ),
-    ),
-    (
-        "ArUco 网格 · 3×6 · 22/10 mm",
-        dict(
-            board_type="aruco_grid",
-            markers_x=3,
-            markers_y=6,
-            marker_length_m=0.022,
-            marker_separation_m=0.010,
-            dictionary="DICT_4X4_50",
-        ),
-    ),
-]
-
-
-def _field(label: str, widget: QWidget) -> QWidget:
-    holder = QWidget()
-    box = QVBoxLayout(holder)
-    box.setContentsMargins(0, 0, 0, 0)
-    box.setSpacing(3)
-    text = QLabel(label)
-    text.setStyleSheet(f"color: {theme.MUTED}; font-size: 10px;")
-    box.addWidget(text)
-    box.addWidget(widget)
-    return holder
-
-
-def _spin(
-    minimum: int, maximum: int, value: int, *, suffix: str = "", width: int = 68
-) -> QSpinBox:
-    box = QSpinBox()
-    box.setRange(minimum, maximum)
-    box.setValue(value)
-    box.setSuffix(suffix)
-    box.setButtonSymbols(QAbstractSpinBox.NoButtons)
-    box.setMinimumWidth(width)
-    box.setAlignment(Qt.AlignRight)
-    return box
-
-
-def _dspin(
-    minimum: float,
-    maximum: float,
-    value: float,
-    *,
-    decimals: int = 3,
-    suffix: str = "",
-    width: int = 76,
-    step: float = 1.0,
-) -> QDoubleSpinBox:
-    box = QDoubleSpinBox()
-    box.setRange(minimum, maximum)
-    box.setDecimals(decimals)
-    box.setValue(value)
-    box.setSingleStep(step)
-    box.setSuffix(suffix)
-    box.setButtonSymbols(QAbstractSpinBox.NoButtons)
-    box.setMinimumWidth(width)
-    box.setAlignment(Qt.AlignRight)
-    return box
-
-
 class DataPage(QWidget):
     browseRequested = pyqtSignal()
     pathDropped = pyqtSignal(str)
@@ -141,6 +52,7 @@ class DataPage(QWidget):
     configRequested = pyqtSignal(object)
     captureRequested = pyqtSignal()
     intrinsicsCalibrationRequested = pyqtSignal()
+    intrinsicsChanged = pyqtSignal()
     message = pyqtSignal(str, str)
 
     def __init__(
@@ -155,14 +67,10 @@ class DataPage(QWidget):
             else Path(__file__).resolve().parents[2]
         )
         self.mode = MODE_EYE_IN_HAND
-        self._custom_spec: BoardSpec | None = None
         self._dataset: Dataset | None = None
-        self._intrinsics_source = "default"
-        self._intrinsics_meta: dict[str, Any] | None = None
-        self._calibration_rms: float | None = None
-        self._preview_timer = QTimer(self)
-        self._preview_timer.setSingleShot(True)
-        self._preview_timer.timeout.connect(self._refresh_preview)
+        self._intr = None
+        self._picked = None
+        self._scan_hint = ""
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -170,25 +78,26 @@ class DataPage(QWidget):
 
         self.header = PageHeader(
             "STEP 01 / INPUT",
-            "数据与板卡",
-            "选择相机安装方式，导入图像与末端位姿，并核对内参和标定板尺寸。尺寸请以实物测量为准。",
+            "标定准备",
+            "确认安装方式和标定板尺寸。已有数据集可直接加载，软件会检查相机内参。",
         )
         self.status_badge = badge("等待数据", "neutral")
         self.header.add_action(self.status_badge)
         self.header_capture = QPushButton("现场采集")
         self.header_capture.setIcon(
-            QIcon(glyph_pixmap("camera", theme.TEXT_SOFT, 16))
+            QIcon(glyph_pixmap("camera", "#FFFFFF", 16))
         )
         self.header_capture.setCursor(Qt.PointingHandCursor)
         self.header_capture.setToolTip("连接 LiteArm 机械臂和 RealSense / UVC 相机进行现场采集")
         self.header_capture.clicked.connect(self.captureRequested.emit)
-        self.header.add_action(self.header_capture)
-        self.apply_button = QPushButton("应用配置并检测")
+        self.header_capture.setProperty("variant", "primary")
+        self.apply_button = QPushButton("下一步 · 检测复查")
         self.apply_button.setProperty("variant", "primary")
-        self.apply_button.setIcon(QIcon(glyph_pixmap("check", "#061410", 15)))
+        self.apply_button.setIcon(QIcon(glyph_pixmap("check", "#FFFFFF", 15)))
         self.apply_button.setCursor(Qt.PointingHandCursor)
         self.apply_button.clicked.connect(self._on_apply)
         self.header.add_action(self.apply_button)
+        self.apply_button.hide()
         outer.addWidget(self.header)
 
         scroll = QScrollArea()
@@ -205,46 +114,44 @@ class DataPage(QWidget):
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
 
-        grid.addWidget(self._build_dataset_card(), 0, 0)
-        grid.addWidget(self._build_mode_card(), 0, 1)
+        grid.addWidget(self._build_mode_card(), 0, 0)
+        grid.addWidget(self._build_board_card(), 0, 1)
 
-        intrinsics_cell = QVBoxLayout()
-        intrinsics_cell.setSpacing(14)
-        self.intrinsics_reminder = self._build_intrinsics_reminder()
-        intrinsics_cell.addWidget(self.intrinsics_reminder)
-        intrinsics_cell.addWidget(self._build_intrinsics_card(), 1)
-        grid.addLayout(intrinsics_cell, 1, 0)
-
-        grid.addWidget(self._build_board_card(), 1, 1)
+        grid.addWidget(self._build_intrinsics_card(), 1, 0)
+        grid.addWidget(self._build_dataset_card(), 1, 1)
         grid.setRowStretch(2, 1)
 
         self.set_mode(self.mode)
-        self._refresh_preview()
 
     # ------------------------------------------------------------------ UI
+    def _show_import_hint(self):
+        self.dataset_hint.setText("新建数据请点击「现场采集」。已有图像和对应的末端位姿，可直接载入文件夹。")
+
     def _build_dataset_card(self) -> Card:
-        card = Card(
-            "数据集",
-            "每个样本含图像与同一时刻的法兰位姿 T_base_flange。",
-        )
+        card = Card("④ 准备标定数据", icon="folder")
+        self.dataset_hint = QLabel()
+        self.dataset_hint.setWordWrap(True)
+        self.dataset_hint.setStyleSheet(f"color: {theme.TEXT_SOFT}; font-size: 13px;")
+        card.body.addWidget(self.dataset_hint)
+        self._show_import_hint()
+        card.header_actions.addWidget(self.header_capture)
         self.dropzone = DatasetDropZone()
         self.dropzone.browseRequested.connect(self.browseRequested.emit)
         self.dropzone.pathDropped.connect(self.pathDropped.emit)
-        card.body.addWidget(self.dropzone)
-        card.body.addStretch(1)
+        card.body.addWidget(self.dropzone, 1)
 
         demo_row = QHBoxLayout()
         demo_row.setSpacing(7)
-        hint = QLabel("没有采集数据？")
-        hint.setStyleSheet(f"color: {theme.MUTED_DIM}; font-size: 10px;")
+        hint = QLabel("内置示例")
+        hint.setStyleSheet(f"color: {theme.MUTED_DIM}; font-size: 11px;")
         demo_row.addWidget(hint)
         demo_row.addStretch(1)
         self.demo_eih = QPushButton("眼在手上示例")
         self.demo_eih.setProperty("variant", "small")
         self.demo_eih.setStyleSheet(
             "QPushButton { background: transparent; border: none; color: "
-            f"{theme.MUTED}; padding: 3px 5px; font-size: 10px; }}"
-            "QPushButton:hover { color: #35D6C2; }"
+            f"{theme.MUTED}; padding: 3px 5px; font-size: 11px; }}"
+            "QPushButton:hover { color: #2563EB; }"
         )
         self.demo_eih.setCursor(Qt.PointingHandCursor)
         self.demo_eih.clicked.connect(lambda: self.demoRequested.emit(MODE_EYE_IN_HAND))
@@ -256,8 +163,8 @@ class DataPage(QWidget):
         self.demo_eth.setProperty("variant", "small")
         self.demo_eth.setStyleSheet(
             "QPushButton { background: transparent; border: none; color: "
-            f"{theme.MUTED}; padding: 3px 5px; font-size: 10px; }}"
-            "QPushButton:hover { color: #35D6C2; }"
+            f"{theme.MUTED}; padding: 3px 5px; font-size: 11px; }}"
+            "QPushButton:hover { color: #2563EB; }"
         )
         self.demo_eth.setCursor(Qt.PointingHandCursor)
         self.demo_eth.clicked.connect(lambda: self.demoRequested.emit("eye_to_hand"))
@@ -268,23 +175,25 @@ class DataPage(QWidget):
         self.warning_label.setWordWrap(True)
         self.warning_label.setStyleSheet(
             f"color: {theme.AMBER}; background: {theme.AMBER_WASH}; "
-            "border: 1px solid #4C3B1D; border-radius: 7px; padding: 7px 9px; "
-            "font-size: 10px;"
+            "border: 1px solid #F2C86B; border-radius: 7px; padding: 7px 9px; "
+            "font-size: 11px;"
         )
         self.warning_label.hide()
         card.body.addWidget(self.warning_label)
         return card
 
     def _build_mode_card(self) -> Card:
-        card = Card("标定方式")
-        self.mode_badge = badge("EYE-IN-HAND", "accent")
-        card.header_actions.addWidget(self.mode_badge)
+        card = Card("① 选择标定方式", icon="sliders")
+        card.setObjectName("ModeCard")
+        card.setStyleSheet("QFrame#ModeCard { border: 2px solid #82AAFA; border-radius: 12px; background: #F8FBFF; }"
+                           "QFrame#ModeCard QLabel[section=true] { color: #174DBB; }")
+        self.mode_actions = card.header_actions
         self.diagram = SetupDiagram()
         card.body.addWidget(self.diagram)
         self.mode_description = QLabel("")
         self.mode_description.setWordWrap(True)
         self.mode_description.setStyleSheet(
-            f"color: {theme.TEXT_SOFT}; font-size: 11px; line-height: 1.5;"
+            f"color: {theme.TEXT}; font-size: 14px;"
         )
         card.body.addWidget(self.mode_description)
         self.mode_checks = QHBoxLayout()
@@ -293,299 +202,286 @@ class DataPage(QWidget):
         card.body.addStretch(1)
         return card
 
-    def _build_intrinsics_reminder(self) -> QFrame:
-        """Amber banner shown until the camera intrinsics are determined.
-
-        Hand-eye calibration is only as good as the intrinsics it starts
-        from.  The banner appears while the fields still hold the built-in
-        defaults and disappears as soon as a calibrated, saved, dataset or
-        manually confirmed matrix is in place.
-        """
-        banner = QFrame()
-        banner.setObjectName("IntrinsicsReminder")
-        banner.setStyleSheet(
-            "QFrame#IntrinsicsReminder { "
-            f"background: {theme.AMBER_WASH}; "
-            "border: 1px solid #4C3B1D; border-radius: 8px; }"
-        )
-        row = QHBoxLayout(banner)
-        row.setContentsMargins(12, 9, 10, 9)
-        row.setSpacing(9)
-
-        icon = QLabel()
-        icon.setPixmap(glyph_pixmap("warning", theme.AMBER, 18))
-        icon.setFixedSize(20, 20)
-        row.addWidget(icon, 0, Qt.AlignTop)
-
-        text = QLabel(
-            "<b>手眼标定前请先确定相机内参。</b>"
-            "当前仍在使用默认内参，直接检测 / 求解会得到不可靠的结果。"
-            "请先标定内参，或通过「选择 JSON」载入内参文件。"
-        )
-        text.setWordWrap(True)
-        text.setTextFormat(Qt.RichText)
-        text.setStyleSheet(f"color: {theme.TEXT_SOFT}; font-size: 10px;")
-        row.addWidget(text, 1)
-
-        button = QPushButton("标定内参")
-        button.setProperty("variant", "small")
-        button.setCursor(Qt.PointingHandCursor)
-        button.clicked.connect(self.intrinsicsCalibrationRequested.emit)
-        row.addWidget(button, 0, Qt.AlignVCenter)
-
-        banner.hide()
-        return banner
-
     def _build_intrinsics_card(self) -> Card:
-        card = Card(
-            "相机内参",
-            "像素单位。可现场标定，或用「选择 JSON」载入。",
-        )
-        calib_btn = QPushButton("标定内参")
-        calib_btn.setProperty("variant", "ghost")
-        calib_btn.setProperty("small", True)
-        calib_btn.setCursor(Qt.PointingHandCursor)
-        calib_btn.clicked.connect(self.intrinsicsCalibrationRequested.emit)
-        card.header_actions.addWidget(calib_btn)
-        load_btn = QPushButton("选择 JSON")
-        load_btn.setProperty("variant", "ghost")
-        load_btn.setProperty("small", True)
-        load_btn.setToolTip("每次选择内参时从 JSON 文件载入")
-        load_btn.setCursor(Qt.PointingHandCursor)
-        load_btn.clicked.connect(self._load_intrinsics)
-        card.header_actions.addWidget(load_btn)
-
-        self.fx = _dspin(1, 100000, 600, decimals=2, width=80, step=10)
-        self.fy = _dspin(1, 100000, 600, decimals=2, width=80, step=10)
-        self.cx = _dspin(-10000, 100000, 320, decimals=2, width=80)
-        self.cy = _dspin(-10000, 100000, 240, decimals=2, width=80)
-        self.img_w = _spin(1, 20000, 640, width=80)
-        self.img_h = _spin(1, 20000, 480, width=80)
-        for box in (self.fx, self.fy, self.cx, self.cy):
-            box.valueChanged.connect(self._intrinsics_field_edited)
-        self.img_w.valueChanged.connect(self._intrinsics_field_edited)
-        self.img_h.valueChanged.connect(self._intrinsics_field_edited)
-        row1 = QHBoxLayout()
-        row1.setSpacing(9)
-        for label, widget in (
-            ("fx", self.fx),
-            ("fy", self.fy),
-            ("cx", self.cx),
-            ("cy", self.cy),
-        ):
-            row1.addWidget(_field(label, widget), 1)
-        card.body.addLayout(row1)
-        row2 = QHBoxLayout()
-        row2.setSpacing(9)
-        row2.addWidget(_field("图像宽度 px", self.img_w), 1)
-        row2.addWidget(_field("图像高度 px", self.img_h), 1)
-        self.intr_badge = badge("针孔 / 5 参数", "neutral")
-        self.intr_badge.setToolTip("纯针孔模型可把畸变系数全部填 0")
-        holder = QWidget()
-        hb = QVBoxLayout(holder)
-        hb.setContentsMargins(0, 0, 0, 0)
-        hb.setSpacing(3)
-        lbl = QLabel("模型")
-        lbl.setStyleSheet(f"color: {theme.MUTED}; font-size: 10px;")
-        hb.addWidget(lbl)
-        hb.addWidget(self.intr_badge, 0, Qt.AlignLeft)
-        row2.addWidget(holder, 1)
-        card.body.addLayout(row2)
-
-        dist_label = QLabel("畸变系数  k1 · k2 · p1 · p2 · k3")
-        dist_label.setStyleSheet(f"color: {theme.MUTED}; font-size: 10px;")
-        card.body.addWidget(dist_label)
-        dist_row = QHBoxLayout()
-        dist_row.setSpacing(7)
-        self.dist_boxes = [
-            _dspin(-20, 20, 0.0, decimals=6, width=66, step=0.001)
-            for _ in range(5)
-        ]
-        for box in self.dist_boxes:
-            box.valueChanged.connect(self._intrinsics_field_edited)
-            dist_row.addWidget(box, 1)
-        card.body.addLayout(dist_row)
+        card = Card("③ 获取相机内参", icon="camera")
+        self.intr_status = badge("待获取", "neutral")
+        card.header_actions.addWidget(self.intr_status)
+        self.intr_summary = QLabel()
+        self.intr_summary.setTextFormat(Qt.PlainText)
+        self.intr_summary.setWordWrap(True)
+        self.intr_summary.setStyleSheet(f"color: {theme.TEXT_SOFT}; font-size: 14px;")
+        card.body.addWidget(self.intr_summary)
+        self.details_toggle = QPushButton("▸ 查看内参详情")
+        self.details_toggle.setCheckable(True)
+        self.details_toggle.setProperty("variant", "ghost")
+        self.details_toggle.setCursor(Qt.PointingHandCursor)
+        card.body.addWidget(self.details_toggle, 0, Qt.AlignLeft)
+        self.intr_details = QLabel()
+        self.intr_details.setWordWrap(True)
+        self.intr_details.setTextFormat(Qt.PlainText)
+        self.intr_details.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.intr_details.setStyleSheet(f"background: {theme.BG}; padding: 10px; border-radius: 8px;")
+        self.intr_details.hide()
+        self.details_toggle.toggled.connect(self.intr_details.setVisible)
+        self.details_toggle.toggled.connect(lambda on: self.details_toggle.setText(
+            "▾ 收起内参详情" if on else "▸ 查看内参详情"))
+        card.body.addWidget(self.intr_details)
+        actions = QHBoxLayout()
+        self.calibrate_btn = QPushButton()
+        self.import_btn = QPushButton()
+        self.calibrate_btn.setProperty("variant", "primary")
+        self.calibrate_btn.clicked.connect(self.intrinsicsCalibrationRequested.emit)
+        self.import_btn.clicked.connect(self._load_intrinsics)
+        for button in (self.calibrate_btn, self.import_btn):
+            button.setCursor(Qt.PointingHandCursor)
+            actions.addWidget(button, 1)
+        self.camera_row = QWidget()
+        selectors = QHBoxLayout(self.camera_row)
+        selectors.setContentsMargins(0, 0, 0, 0)
+        self.camera_choice = QComboBox()
+        self.camera_choice.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.camera_choice.setAccessibleName("相机设备")
+        self.camera_choice.addItem("正在查找相机…")
+        self.camera_choice.currentIndexChanged.connect(self._choose_camera)
+        selectors.addWidget(self.camera_choice, 1)
+        self.size_choice = QComboBox()
+        self.size_choice.setAccessibleName("彩色图像分辨率")
+        self.size_choice.setMinimumWidth(132)
+        self.size_choice.currentIndexChanged.connect(self._choose_size)
+        selectors.addWidget(self.size_choice)
+        self.refresh_camera = QPushButton("刷新")
+        self.refresh_camera.setCursor(Qt.PointingHandCursor)
+        selectors.addWidget(self.refresh_camera)
+        card.body.insertWidget(0, self.camera_row)
+        card.body.insertLayout(1, actions)
+        self.intr_note = QLabel("内参用于计算标定板的位置和姿态。加载文件只在本软件内生效，不会写入相机。")
+        self.intr_note.setWordWrap(True)
+        self.intr_note.setStyleSheet(f"color: {theme.MUTED}; background: {theme.BG}; padding: 12px; border-radius: 8px;")
         card.body.addStretch(1)
-        self.intrinsics_source_label = QLabel("")
-        self.intrinsics_source_label.setWordWrap(True)
-        card.body.addWidget(self.intrinsics_source_label)
-        self._update_intrinsics_source_label()
+        self.details_toggle.toggled.connect(self.intr_note.setHidden)
+        card.body.addWidget(self.intr_note)
+        self._show_intrinsics()
         return card
+
+    def camera_selection(self):
+        camera = self.camera_choice.currentData()
+        profile = self.size_choice.currentData()
+        if self._dataset or not camera or not profile:
+            return None
+        return dict(backend=camera["backend"], path=camera["path"],
+                    size=(profile["width"], profile["height"]))
+
+    def update_cameras(self, cameras, errors):
+        if self._dataset:
+            return
+        before = self.camera_selection()
+        combo = self.camera_choice
+        combo.blockSignals(True)
+        selected = 0
+        old = {(combo.itemData(i)["backend"], combo.itemData(i)["path"])
+               for i in range(combo.count()) if combo.itemData(i)}
+        combo.clear()
+        keys = [(c["backend"], c["path"]) for c in cameras]
+        new = [k for k in keys if k not in old]
+        preferred = self._picked
+        if preferred not in keys:
+            preferred = new[0] if new else ((before["backend"], before["path"]) if before else None)
+        for i, camera in enumerate(cameras):
+            key = (camera["backend"], camera["path"])
+            combo.addItem(f'{camera["name"]} · {camera["path"]}', camera)
+            if key == preferred:
+                selected = i
+        if not cameras:
+            combo.addItem("未发现可用相机")
+        combo.setCurrentIndex(selected)
+        combo.blockSignals(False)
+        combo.setEnabled(bool(cameras))
+        self._scan_hint = "扫描异常，请检查驱动并刷新。" if errors else "请连接相机，或直接加载已有标定数据。"
+        self.refresh_camera.setToolTip("\n".join(errors) or "重新查找设备和本地内参")
+        self._update_sizes(before)
+        if before and not self.camera_selection():
+            self._picked = (before["backend"], before["path"])
+
+    def _choose_camera(self, _index):
+        camera = self.camera_choice.currentData()
+        if camera:
+            self._picked = (camera["backend"], camera["path"])
+            self._update_sizes(None, explicit=True)
+
+    def _update_sizes(self, before, explicit=False):
+        camera = self.camera_choice.currentData()
+        combo = self.size_choice
+        combo.blockSignals(True)
+        combo.clear()
+        if camera:
+            sizes = [(p["width"], p["height"]) for p in camera["sizes"]]
+            saved = [size for size, p in zip(sizes, camera["sizes"]) if p["source"] == "saved"]
+            chosen = preferred_resolution(saved or sizes)
+            if (before and before["path"] == camera["path"] and before["backend"] == camera["backend"]
+                    and before["size"] in sizes):
+                chosen = before["size"]
+            if not explicit and self._intr and self._intr["source"] in ("json", "calibrated"):
+                size = (self._intr["width"], self._intr["height"])
+                if size in sizes and camera_identity_matches(self._intr["meta"], camera["backend"], camera["path"]):
+                    chosen = size
+            for (w, h), profile in zip(sizes, camera["sizes"]):
+                combo.addItem(f"{w} × {h}", profile)
+            combo.setCurrentIndex(sizes.index(chosen))
+        combo.blockSignals(False)
+        combo.setEnabled(bool(camera))
+        self._match_camera(explicit, before)
+
+    def _choose_size(self, _index):
+        self._match_camera(True)
+
+    def _match_camera(self, explicit, before=None):
+        if self._dataset:
+            return
+        if not explicit and self._intr and self._intr["source"] in ("json", "calibrated"):
+            selection = self.camera_selection()
+            meta = self._intr.get("meta") or {}
+            if selection and camera_identity_matches(meta, selection["backend"], selection["path"]):
+                if selection["size"] == (self._intr["width"], self._intr["height"]):
+                    return
+            elif not meta.get("path") and selection == before:
+                return
+        camera = self.camera_choice.currentData()
+        profile = self.size_choice.currentData()
+        if camera and profile and profile["source"]:
+            meta = {k: camera[k] for k in ("backend", "name", "path")}
+            meta["file"] = profile.get("file")
+            meta["adaptation"] = profile.get("adaptation")
+            self.set_intrinsics(profile["K"], profile["dist"], profile["width"],
+                                profile["height"], source=profile["source"],
+                                meta=meta, rms=profile.get("rms"))
+        else:
+            self._intr = None
+            self._show_intrinsics()
+            self.intrinsicsChanged.emit()
+
+    def _show_intrinsics(self):
+        d = self._intr
+        self.camera_row.setVisible(self._dataset is None)
+        self.details_toggle.setChecked(False)
+        self.details_toggle.setVisible(bool(d))
+        self.intr_note.setVisible(not self.details_toggle.isChecked())
+        mismatch = not d and self._dataset and any("分辨率" in w for w in self._dataset.warnings)
+        status = "分辨率不匹配" if mismatch else "待获取"
+        if self.camera_selection() and not d:
+            status = "待标定"
+        if d:
+            status = "已标定" if d["source"] == "calibrated" else "已加载"
+            if d["source"] == "factory":
+                status = "出厂内参"
+            elif d["source"] == "saved":
+                status = "本地匹配"
+        self.intr_status.setText(status)
+        self.intr_status.set_tone("good" if d else "warn" if mismatch else "neutral")
+        self.calibrate_btn.setText("重新标定" if d else "标定相机内参")
+        self.import_btn.setText("更换内参文件" if d else "加载内参文件")
+        if not d:
+            if self._dataset:
+                self.intr_summary.setText(
+                    f"当前数据集需要 {self._dataset.width} × {self._dataset.height} px 的相机内参。\n"
+                    "请加载同一台相机的内参文件，或使用相同分辨率重新标定。"
+                )
+            elif self.camera_selection():
+                profile = self.size_choice.currentData() or {}
+                self.intr_summary.setText(profile.get("warning") or
+                                          "当前相机和分辨率没有可用内参，请先标定或加载匹配的内参文件。")
+            elif self._scan_hint:
+                self.intr_summary.setText(self._scan_hint)
+            else:
+                self.intr_summary.setText(
+                    "RealSense / Orbbec　连接后可读取相机内参。\n"
+                    "普通 USB 相机　使用本地标定记录，或先标定、加载文件。\n"
+                    "已有数据集　自动读取随数据保存的内参。"
+                )
+            self.intr_details.clear()
+            return
+        source = {"factory": "相机出厂内参", "json": "导入文件", "dataset": "数据集", "calibrated": "现场标定", "saved": "本地自动匹配"}[d["source"]]
+        meta = d["meta"] or {}
+        name = meta.get("name") or meta.get("path") or meta.get("serial") or "未提供设备名称"
+        rows = [f"相机　{name}", f"分辨率　{d['width']} × {d['height']} px", f"来源　{source}"]
+        if d["rms"] is not None:
+            rows.append(f"重投影误差 RMS　{d['rms']:.3f} px")
+        if not any(meta.get(key) for key in ("path", "serial", "device")) and d["source"] == "json":
+            rows.append("文件未注明设备，请确认来自同一相机。")
+        self.intr_summary.setText("\n".join(rows))
+        K = d["K"]
+        keys = "k1 k2 p1 p2 k3 k4 k5 k6 s1 s2 s3 s4 τx τy".split()
+        coeffs = "    ".join(f"{k} = {v:.8g}" for k, v in zip(keys, d["dist"]))
+        conversion = meta.get("adaptation") or {}
+        lines = []
+        if conversion:
+            model = conversion.get("original") or "未提供"
+            lines.append(f"原始模型　{model}　·　OpenCV {len(d['dist'])} 参数")
+            lines.append("适配状态　" + conversion["status"])
+            if conversion.get("max_px") is not None:
+                lines.append(f"最大转换偏差　{conversion['max_px']:.4f} px")
+            if conversion.get("roundtrip_px") is not None:
+                lines.append(f"最大往返偏差　{conversion['roundtrip_px']:.4g} px")
+        self.intr_details.setText(
+            "".join(line + "\n" for line in lines) +
+            f"fx = {K[0,0]:.8g}    fy = {K[1,1]:.8g} px\n"
+            f"cx = {K[0,2]:.8g}    cy = {K[1,2]:.8g} px\n{coeffs}"
+            + (f"\n{meta['file']}" if meta.get("file") else ""))
 
     def _build_board_card(self) -> Card:
-        card = Card(
-            "标定板",
-            "尺寸请输入打印后的实测值；参数错误会直接放大残差。",
-        )
-        load_btn = QPushButton("载入 JSON")
-        load_btn.setProperty("variant", "ghost")
-        load_btn.setProperty("small", True)
-        load_btn.setCursor(Qt.PointingHandCursor)
-        load_btn.clicked.connect(self._load_board)
-        card.header_actions.addWidget(load_btn)
-        export_btn = QPushButton("打印 PNG")
-        export_btn.setProperty("variant", "ghost")
-        export_btn.setProperty("small", True)
-        export_btn.setToolTip("按 300 dpi 导出；打印时请选择 100% / 实际大小")
-        export_btn.setCursor(Qt.PointingHandCursor)
-        export_btn.clicked.connect(self._export_board)
-        card.header_actions.addWidget(export_btn)
+        from PyQt5.QtGui import QImage
 
-        preset_row = QHBoxLayout()
-        preset_row.setSpacing(8)
-        preset_label = QLabel("预设")
-        preset_label.setStyleSheet(f"color: {theme.MUTED}; font-size: 10px;")
-        preset_row.addWidget(preset_label)
-        self.preset_combo = QComboBox()
-        for title, _spec in PRESETS:
-            self.preset_combo.addItem(title)
-        self.preset_combo.addItem("自定义 / 已载入")
-        self.preset_combo.setCurrentIndex(0)
-        self.preset_combo.currentIndexChanged.connect(self._apply_preset)
-        preset_row.addWidget(self.preset_combo, 1)
-        card.body.addLayout(preset_row)
-
-        form_box = QVBoxLayout()
-        form_box.setSpacing(8)
-        type_row = QHBoxLayout()
-        type_row.setSpacing(8)
-        self.board_type = QComboBox()
-        for key, label in BOARD_TYPES.items():
-            self.board_type.addItem(label, key)
-        self.board_type.setSizeAdjustPolicy(
-            QComboBox.AdjustToMinimumContentsLengthWithIcon
-        )
-        self.board_type.setMinimumContentsLength(10)
-        self.board_type.setMinimumWidth(104)
-        self.board_type.currentIndexChanged.connect(self._board_type_changed)
-        type_row.addWidget(_field("板卡类型", self.board_type), 1)
-        self.dictionary = QComboBox()
-        self.dictionary.addItems(DICTIONARIES)
-        self.dictionary.setCurrentText("DICT_5X5_1000")
-        self.dictionary.setSizeAdjustPolicy(
-            QComboBox.AdjustToMinimumContentsLengthWithIcon
-        )
-        self.dictionary.setMinimumContentsLength(14)
-        self.dictionary.setMinimumWidth(142)
-        self.dictionary.currentTextChanged.connect(self._board_value_edited)
-        type_row.addWidget(_field("ArUco 字典", self.dictionary), 1)
-        form_box.addLayout(type_row)
-
-        self.board_stack = QStackedWidget()
-        self.board_stack.addWidget(self._build_charuco_form())
-        self.board_stack.addWidget(self._build_aruco_form())
-        self.board_stack.addWidget(self._build_custom_form())
-        form_box.addWidget(self.board_stack)
-        self.legacy = QCheckBox("旧版 ChArUco 布局")
-        self.legacy.setToolTip("仅用于按旧版 OpenCV 规则生成的 ChArUco 板")
-        self.legacy.stateChanged.connect(self._board_value_edited)
-        form_box.addWidget(self.legacy)
-
-        main_row = QHBoxLayout()
-        main_row.setSpacing(12)
-        preview_col = QVBoxLayout()
-        preview_col.setSpacing(4)
-        self.preview = QLabel()
-        self.preview.setFixedSize(154, 103)
-        self.preview.setAlignment(Qt.AlignCenter)
-        self._preview_style = (
-            f"background: #F4F6F7; border: 1px solid {theme.LINE_HI}; "
-            "border-radius: 7px; padding: 4px;"
-        )
-        self.preview.setStyleSheet(self._preview_style)
-        preview_col.addWidget(self.preview)
-        self.preview_caption = QLabel("—")
-        self.preview_caption.setStyleSheet(
-            f"color: {theme.MUTED}; font-size: 9px;"
-        )
-        self.preview_caption.setWordWrap(True)
-        preview_col.addWidget(self.preview_caption)
-        self.preview_error = QLabel("")
-        self.preview_error.setWordWrap(True)
-        self.preview_error.setStyleSheet(
-            f"color: {theme.AMBER}; font-size: 9px;"
-        )
-        self.preview_error.hide()
-        preview_col.addWidget(self.preview_error)
-        preview_col.addStretch(1)
-        main_row.addLayout(preview_col, 0)
-        main_row.addLayout(form_box, 1)
-        card.body.addLayout(main_row)
+        card = Card("② 制作标定板", icon="grid")
+        download = QPushButton("下载 A4 标定板 PDF")
+        download.setProperty("variant", "primary")
+        download.setIcon(QIcon(glyph_pixmap("download", "#FFFFFF", 16)))
+        download.setCursor(Qt.PointingHandCursor)
+        download.clicked.connect(self._export_board)
+        card.header_actions.addWidget(download)
+        row = QHBoxLayout()
+        image = render_board_image(BoardSpec(), dpi=220, margin_mm=8, max_size_px=520)
+        h, w = image.shape[:2]
+        preview = QLabel()
+        pix = QImage(image.data, w, h, image.strides[0], QImage.Format_RGB888)
+        preview.setPixmap(QPixmap.fromImage(pix).scaledToWidth(188, Qt.SmoothTransformation))
+        row.addWidget(preview)
+        details = QLabel("<b>ChArUco　7 × 5 格</b><br><br>图案尺寸　210 × 150 mm"
+                         "<br>方格边长　30 mm<br>标记边长　22 mm")
+        row.addWidget(details, 1)
+        card.body.addLayout(row)
+        note = QLabel("<b>A4 横向 · 实际大小 100%</b><br>请勿缩放打印。打印后核对图案尺寸为 "
+                      "210 × 150 mm，再贴至平整硬板上。")
+        note.setWordWrap(True)
+        note.setStyleSheet(f"background: {theme.ACCENT_WASH}; color: {theme.TEXT_SOFT}; padding: 12px; border-radius: 8px;")
+        card.body.addWidget(note)
         card.body.addStretch(1)
         return card
 
-    def _build_charuco_form(self) -> QWidget:
-        page = QWidget()
-        grid = QGridLayout(page)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setHorizontalSpacing(7)
-        grid.setVerticalSpacing(6)
-        self.sq_x = _spin(3, 30, 7, width=62)
-        self.sq_y = _spin(3, 30, 5, width=62)
-        self.sq_len = _dspin(1, 1000, 30.0, decimals=2, suffix=" mm", width=82, step=1)
-        self.mk_len = _dspin(1, 1000, 22.0, decimals=2, suffix=" mm", width=82, step=1)
-        grid.addWidget(_field("方格 X", self.sq_x), 0, 0)
-        grid.addWidget(_field("方格 Y", self.sq_y), 0, 1)
-        grid.addWidget(_field("方格边长", self.sq_len), 1, 0)
-        grid.addWidget(_field("标记边长", self.mk_len), 1, 1)
-        for widget in (self.sq_x, self.sq_y, self.sq_len, self.mk_len):
-            widget.valueChanged.connect(self._board_value_edited)
-        return page
+    def _export_board(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self, "保存 A4 标定板", str(Path.home() / "ChArUco_A4_7x5.pdf"), "PDF (*.pdf)")
+        if not path:
+            return
+        if not path.lower().endswith(".pdf"):
+            path += ".pdf"
+            if Path(path).exists() and QMessageBox.question(
+                    self, "覆盖文件", f"{path} 已存在，是否覆盖？") != QMessageBox.Yes:
+                return
+        try:
+            export_pdf(path)
+            self.message.emit("已保存 PDF，请按实际大小 100% 打印", "good")
+        except Exception as exc:
+            QMessageBox.warning(self, "保存失败", str(exc))
 
-    def _build_aruco_form(self) -> QWidget:
-        page = QWidget()
-        grid = QGridLayout(page)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setHorizontalSpacing(7)
-        grid.setVerticalSpacing(6)
-        self.mk_x = _spin(1, 30, 3, width=62)
-        self.mk_y = _spin(1, 30, 6, width=62)
-        self.mk_grid_len = _dspin(
-            1, 1000, 22.0, decimals=2, suffix=" mm", width=82, step=1
-        )
-        self.mk_gap = _dspin(
-            0, 1000, 10.0, decimals=2, suffix=" mm", width=82, step=1
-        )
-        grid.addWidget(_field("标记 X", self.mk_x), 0, 0)
-        grid.addWidget(_field("标记 Y", self.mk_y), 0, 1)
-        grid.addWidget(_field("标记边长", self.mk_grid_len), 1, 0)
-        grid.addWidget(_field("标记间距", self.mk_gap), 1, 1)
-        for widget in (self.mk_x, self.mk_y, self.mk_grid_len, self.mk_gap):
-            widget.valueChanged.connect(self._board_value_edited)
-        return page
-
-    def _build_custom_form(self) -> QWidget:
-        page = QWidget()
-        box = QVBoxLayout(page)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(7)
-        label = QLabel("自定义标记布局需从板卡 JSON 载入。用于 ID 排列不遵循 OpenCV 默认顺序的实体板。")
-        label.setWordWrap(True)
-        label.setStyleSheet(f"color: {theme.MUTED}; font-size: 10px;")
-        box.addWidget(label)
-        self.custom_desc = QLabel("尚未载入自定义 layout")
-        self.custom_desc.setStyleSheet(
-            f"color: {theme.MUTED_DIM}; font-size: 10px; font-family: 'DejaVu Sans Mono';"
-        )
-        box.addWidget(self.custom_desc)
-        box.addStretch(1)
-        return page
-
-    # ------------------------------------------------------------- dataset
     def set_mode(self, mode: str) -> None:
         self.mode = mode
         self.diagram.set_mode(mode)
         if mode == MODE_EYE_IN_HAND:
-            self.mode_badge.setText("EYE-IN-HAND")
-            self.mode_badge.set_tone("accent")
             self.mode_description.setText(
                 "<b>眼在手上</b>：相机固定在机械臂末端，标定板固定在工作台。"
                 "移动机械臂，让相机从不同位置和角度观察同一块标定板。"
             )
             items = ["相机随末端运动", "标定板固定", "输出 T_flange_cam"]
         else:
-            self.mode_badge.setText("EYE-TO-HAND")
-            self.mode_badge.set_tone("blue")
             self.mode_description.setText(
                 "<b>眼在手外</b>：相机固定在环境中，标定板固定在机械臂末端。"
                 "移动机械臂，让固定相机从不同位置和角度观察标定板。"
@@ -594,33 +490,49 @@ class DataPage(QWidget):
         while self.mode_checks.count():
             item = self.mode_checks.takeAt(0)
             if item.widget():
+                item.widget().hide()
                 item.widget().deleteLater()
         for text in items:
             self.mode_checks.addWidget(badge(text, "neutral"))
         self.mode_checks.addStretch(1)
 
     def set_dataset(self, dataset: Dataset) -> None:
+        previous = self._intr if self._dataset is None else None
         self._dataset = dataset
+        self.apply_button.hide()
         mode_text = MODE_LABELS.get(dataset.mode or self.mode, self.mode)
+        layout = f"{dataset.board.layout_name}" if dataset.board else "自动识别"
         self.dropzone.set_dataset(
             dataset.name,
-            f"{len(dataset.samples)} 组图像与末端位姿 · {mode_text}",
+            f"{len(dataset.samples)} 组图像与末端位姿 · {mode_text} · {layout}",
         )
         self.dropzone.meta.setText(
             f"{dataset.manifest_path.name if dataset.manifest_path else 'manifest'} · "
-            f"{dataset.width}×{dataset.height}"
+            f"{dataset.width}×{dataset.height}  ·  点击或拖入可更换数据集"
         )
-        if dataset.board is not None:
-            self._set_board_fields(dataset.board)
-        if dataset.has_intrinsics:
-            self.set_intrinsics(
-                dataset.K,
-                dataset.dist,
-                dataset.width,
-                dataset.height,
-                source="dataset",
-            )
+        self._intr = None
         warnings = list(dataset.warnings)
+        meta = dataset.camera_meta
+        identity = meta.get("path") or meta.get("serial") or meta.get("device")
+        try:
+            if dataset.has_intrinsics:
+                self.set_intrinsics(dataset.K, dataset.dist, dataset.width, dataset.height, meta=meta)
+            else:
+                record = match_saved(list_saved_intrinsics(default_intrinsics_dir(self.project_root)),
+                                     meta.get("backend"), identity, (dataset.width, dataset.height))
+                if record:
+                    self.set_intrinsics(record.K, record.dist, record.width, record.height,
+                                        source="saved", meta=record.camera_meta(), rms=record.rms_px)
+                elif previous and previous["source"] in ("json", "calibrated"):
+                    self.set_intrinsics(previous["K"], previous["dist"], previous["width"],
+                                        previous["height"], source=previous["source"],
+                                        meta=previous["meta"], rms=previous["rms"])
+        except ValueError as exc:
+            warnings.append(str(exc))
+        self._show_intrinsics()
+        if not self._intr:
+            self.apply_button.hide()
+            self.dataset_hint.setText("数据已载入，请在左侧「相机内参」中标定或导入文件。")
         if warnings:
             self.warning_label.setText(" · ".join(warnings[:3]))
             self.warning_label.show()
@@ -628,8 +540,15 @@ class DataPage(QWidget):
             self.warning_label.hide()
 
     def clear_dataset(self) -> None:
+        had_dataset = self._dataset is not None
         self._dataset = None
+        self._scan_hint = ""
+        if had_dataset:
+            self._intr = None
+        self._show_intrinsics()
+        self.apply_button.hide()
         self.dropzone.clear()
+        self._show_import_hint()
         self.warning_label.hide()
         self.set_detection_status("等待数据", "neutral")
 
@@ -638,8 +557,15 @@ class DataPage(QWidget):
         self.status_badge.set_tone(tone)
 
     def set_busy(self, busy: bool) -> None:
+        self.header_capture.setDisabled(busy)
         self.apply_button.setDisabled(busy)
-        self.apply_button.setText("检测中…" if busy else "应用配置并检测")
+        self.dropzone.setDisabled(busy)
+        self.calibrate_btn.setDisabled(busy)
+        self.import_btn.setDisabled(busy)
+
+    def set_review_ready(self):
+        self.apply_button.show()
+        self.dataset_hint.setText("已完成自动检测，点击「下一步 · 检测复查」查看每组图像。")
 
     # ----------------------------------------------------------- intrinsics
     def set_intrinsics(
@@ -653,112 +579,37 @@ class DataPage(QWidget):
         meta: dict[str, Any] | None = None,
         rms: float | None = None,
     ) -> None:
-        widgets = [
-            self.fx,
-            self.fy,
-            self.cx,
-            self.cy,
-            self.img_w,
-            self.img_h,
-            *self.dist_boxes,
-        ]
-        for widget in widgets:
-            widget.blockSignals(True)
-        self.fx.setValue(float(K[0, 0]))
-        self.fy.setValue(float(K[1, 1]))
-        self.cx.setValue(float(K[0, 2]))
-        self.cy.setValue(float(K[1, 2]))
-        flat = np.asarray(dist, dtype=float).reshape(-1)
-        for i, box in enumerate(self.dist_boxes):
-            box.setValue(float(flat[i]) if i < flat.size else 0.0)
-        if width:
-            self.img_w.setValue(int(width))
-        if height:
-            self.img_h.setValue(int(height))
-        for widget in widgets:
-            widget.blockSignals(False)
-        self._intrinsics_source = source
-        self._intrinsics_meta = meta
-        self._calibration_rms = rms
-        self._update_intrinsics_source_label()
+        K = np.array(K, dtype=float, copy=True)
+        dist = np.array(dist, dtype=float, copy=True).reshape(-1)
+        validate_model(K, dist, width, height)
+        if self.camera_selection() and source in ("json", "calibrated"):
+            selected = self.camera_selection()
+            if source == "calibrated" and meta:
+                self._picked = (meta.get("backend"), meta.get("path"))
+            if source == "json" and selected["size"] != (width, height):
+                raise ValueError(f"内参为 {width}×{height}，请先选择相同的相机分辨率。")
+            if source == "json" and meta and (meta.get("path") or meta.get("serial")):
+                if not camera_identity_matches(meta, selected["backend"], selected["path"]):
+                    raise ValueError("文件属于其他相机，请先切换相机或选择对应文件。")
+        if self._dataset is not None:
+            ds = self._dataset
+            if (width, height) != (ds.width, ds.height):
+                raise ValueError(f"内参为 {width}×{height}，数据集图像为 {ds.width}×{ds.height}，请使用相同分辨率。")
+            cam = ds.camera_meta
+            identifier = cam.get("path") or cam.get("serial") or cam.get("device")
+            if identifier and meta and (meta.get("path") or meta.get("serial") or meta.get("device")):
+                if not camera_identity_matches(meta, cam.get("backend"), identifier):
+                    raise ValueError("内参记录的相机与数据集不一致，请核对设备。")
+        if source == "json" and self.camera_selection():
+            self._picked = (selected["backend"], selected["path"])
+        self._intr = dict(K=K, dist=dist, width=width, height=height,
+                          source=source, meta=meta, rms=rms, ready=True)
+        self._show_intrinsics()
+        self.intrinsicsChanged.emit()
 
-    def _intrinsics_field_edited(self, *_args) -> None:
-        if self._intrinsics_source != "manual":
-            self._intrinsics_source = "manual"
-            self._intrinsics_meta = None
-            self._calibration_rms = None
-            self._update_intrinsics_source_label()
-        self._mark_config_dirty()
-
-    def _update_intrinsics_source_label(self) -> None:
-        if not hasattr(self, "intrinsics_source_label"):
-            return
-        source = self._intrinsics_source
-        if source == "calibrated":
-            color = theme.GREEN
-            meta = self._intrinsics_meta or {}
-            name = meta.get("name") or meta.get("path") or "相机"
-            size = f"{self.img_w.value()}×{self.img_h.value()}"
-            rms = (
-                f" · RMS {self._calibration_rms:.3f} px"
-                if self._calibration_rms is not None
-                else ""
-            )
-            text = f"已标定内参 · {name} · {size}{rms}"
-        elif source == "json":
-            color = theme.ACCENT
-            meta = self._intrinsics_meta or {}
-            name = meta.get("name") or meta.get("path")
-            prefix = f" · {name}" if name else ""
-            rms = (
-                f" · RMS {self._calibration_rms:.3f} px"
-                if self._calibration_rms is not None
-                else ""
-            )
-            text = (
-                f"内参来源：JSON{prefix} · "
-                f"{self.img_w.value()}×{self.img_h.value()}{rms}"
-            )
-        elif source == "dataset":
-            color = theme.MUTED
-            text = f"内参来源：数据集 · {self.img_w.value()}×{self.img_h.value()}"
-        elif source == "manual":
-            color = theme.AMBER
-            text = "内参来源：手动输入 · 建议用标定板复核"
-        else:
-            color = theme.AMBER
-            text = "内参来源：默认值 · 请先“标定内参”或“选择 JSON”"
-        self.intrinsics_source_label.setText(text)
-        self.intrinsics_source_label.setStyleSheet(
-            f"color: {color}; font-size: 9px;"
-        )
-        if hasattr(self, "intrinsics_reminder"):
-            self.intrinsics_reminder.setVisible(source == "default")
-
-    def intrinsics_payload(self) -> dict[str, Any]:
-        try:
-            _spec, K, dist = self.collect_config()
-        except Exception:
-            K = np.array(
-                [
-                    [self.fx.value(), 0.0, self.cx.value()],
-                    [0.0, self.fy.value(), self.cy.value()],
-                    [0.0, 0.0, 1.0],
-                ],
-                dtype=float,
-            )
-            dist = np.array([b.value() for b in self.dist_boxes], dtype=float)
-        size = (self.img_w.value(), self.img_h.value())
-        return {
-            "K": K,
-            "dist": dist,
-            "width": size[0],
-            "height": size[1],
-            "source": self._intrinsics_source,
-            "ready": self._intrinsics_source != "default",
-            "meta": self._intrinsics_meta,
-            "rms": self._calibration_rms,
-        }
+    def intrinsics_payload(self):
+        return self._intr or dict(K=None, dist=None, width=0, height=0, source="",
+                                  ready=False, meta=None, rms=None)
 
     def apply_intrinsics(
         self,
@@ -773,7 +624,6 @@ class DataPage(QWidget):
         self.set_intrinsics(
             K, dist, width, height, source="calibrated", meta=meta, rms=rms
         )
-        self._mark_config_dirty()
 
     def _load_intrinsics(self) -> None:
         """Load camera intrinsics from a JSON file chosen on every use."""
@@ -781,7 +631,7 @@ class DataPage(QWidget):
         start_dir = folder if folder.is_dir() else Path.home()
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "选择相机内参 JSON",
+            "加载相机内参文件",
             str(start_dir),
             "Calibration (*.json *.yaml *.yml);;All files (*)",
         )
@@ -806,6 +656,8 @@ class DataPage(QWidget):
                 rms = record.rms_px
             else:
                 doc = self._load_structured_file(path)
+                if isinstance(doc, dict) and any(key in doc for key in ("transforms", "methods", "poses")):
+                    raise ValueError("请导入相机内参文件，不要使用手眼标定结果。")
                 K, dist, width, height = parse_intrinsics(doc)
                 if K is None or dist is None:
                     raise ValueError("文件中没有可识别的相机矩阵 / 畸变系数")
@@ -820,12 +672,11 @@ class DataPage(QWidget):
                         }
                 rms = None
             self.set_intrinsics(
-                K, dist, width, height, source="json", meta=meta, rms=rms
+                K, dist, width, height, source="json", meta={**(meta or {}), "file": path}, rms=rms
             )
-            self._mark_config_dirty()
-            self.message.emit(
-                f"相机内参已载入：{Path(path).name}，点击应用后生效", "good"
-            )
+            if self._dataset is not None:
+                self._on_apply()
+            self.message.emit(f"已加载内参：{Path(path).name}", "good")
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, "内参读取失败", str(exc))
 
@@ -838,236 +689,11 @@ class DataPage(QWidget):
         return json.loads(text)
 
     # ---------------------------------------------------------------- board
-    def _set_board_fields(self, spec: BoardSpec) -> None:
-        self._custom_spec = spec if spec.board_type == "custom_grid" else None
-        widgets = [
-            self.board_type,
-            self.dictionary,
-            self.sq_x,
-            self.sq_y,
-            self.sq_len,
-            self.mk_len,
-            self.mk_x,
-            self.mk_y,
-            self.mk_grid_len,
-            self.mk_gap,
-            self.legacy,
-            self.preset_combo,
-        ]
-        for widget in widgets:
-            widget.blockSignals(True)
-        type_index = self.board_type.findData(spec.board_type)
-        self.board_type.setCurrentIndex(max(type_index, 0))
-        self.board_stack.setCurrentIndex(max(type_index, 0))
-        if self.dictionary.findText(spec.dictionary) < 0:
-            self.dictionary.addItem(spec.dictionary)
-        self.dictionary.setCurrentText(spec.dictionary)
-        self.sq_x.setValue(spec.squares_x)
-        self.sq_y.setValue(spec.squares_y)
-        self.sq_len.setValue(spec.square_length_m * 1000.0)
-        self.mk_len.setValue(spec.marker_length_m * 1000.0)
-        self.mk_x.setValue(spec.markers_x)
-        self.mk_y.setValue(spec.markers_y)
-        self.mk_grid_len.setValue(spec.marker_length_m * 1000.0)
-        self.mk_gap.setValue(spec.marker_separation_m * 1000.0)
-        self.legacy.setChecked(bool(spec.legacy_pattern))
-        self.legacy.setVisible(spec.board_type == "charuco")
-        if spec.board_type == "custom_grid" and spec.layout:
-            count = sum(v is not None for row in spec.layout for v in row)
-            self.custom_desc.setText(
-                f"{len(spec.layout)} 行 × {len(spec.layout[0])} 列 · {count} 个标记"
-            )
-        else:
-            self.custom_desc.setText("尚未载入自定义 layout")
-        matched = self.preset_combo.count() - 1
-        for index, (_title, raw) in enumerate(PRESETS):
-            candidate = BoardSpec(**raw)
-            if self._preset_matches(spec, candidate):
-                matched = index
-                break
-        self.preset_combo.setCurrentIndex(matched)
-        for widget in widgets:
-            widget.blockSignals(False)
-        self._refresh_preview()
-
-    @staticmethod
-    def _preset_matches(actual: BoardSpec, preset: BoardSpec) -> bool:
-        if actual.board_type != preset.board_type:
-            return False
-        if actual.dictionary != preset.dictionary:
-            return False
-        if actual.board_type == "charuco":
-            return (
-                actual.squares_x == preset.squares_x
-                and actual.squares_y == preset.squares_y
-                and abs(actual.square_length_m - preset.square_length_m) < 1e-7
-                and abs(actual.marker_length_m - preset.marker_length_m) < 1e-7
-                and bool(actual.legacy_pattern) == bool(preset.legacy_pattern)
-            )
-        if actual.board_type == "aruco_grid":
-            return (
-                actual.markers_x == preset.markers_x
-                and actual.markers_y == preset.markers_y
-                and abs(actual.marker_length_m - preset.marker_length_m) < 1e-7
-                and abs(
-                    actual.marker_separation_m - preset.marker_separation_m
-                )
-                < 1e-7
-            )
-        return False
-
-    def _board_type_changed(self, index: int) -> None:
-        self.board_stack.setCurrentIndex(max(0, min(index, 2)))
-        self.legacy.setVisible(index == 0)
-        self.preset_combo.blockSignals(True)
-        self.preset_combo.setCurrentIndex(self.preset_combo.count() - 1)
-        self.preset_combo.blockSignals(False)
-        self._mark_config_dirty()
-        self._refresh_preview()
-
-    def _apply_preset(self, index: int) -> None:
-        if index < 0 or index >= len(PRESETS):
-            return
-        title, raw = PRESETS[index]
-        spec = BoardSpec(**raw)
-        self._set_board_fields(spec)
-        self.preset_combo.blockSignals(True)
-        self.preset_combo.setCurrentIndex(index)
-        self.preset_combo.blockSignals(False)
-        self._mark_config_dirty()
-        self.message.emit(f"已载入预设：{title}，点击应用后生效", "good")
-
-    def _mark_config_dirty(self, *_args) -> None:
-        if self._dataset is not None:
-            self.set_detection_status("配置已修改 · 待应用", "warn")
-
-    def _board_value_edited(self, *_args) -> None:
-        self.preset_combo.blockSignals(True)
-        self.preset_combo.setCurrentIndex(self.preset_combo.count() - 1)
-        self.preset_combo.blockSignals(False)
-        self._mark_config_dirty()
-        self._schedule_preview()
-
-    def _schedule_preview(self, *_args) -> None:
-        self._preview_timer.start(160)
-
-    def _build_board_spec(self) -> BoardSpec:
-        type_key = self.board_type.currentData() or "charuco"
-        dictionary = self.dictionary.currentText()
-        if type_key == "charuco":
-            return BoardSpec(
-                board_type="charuco",
-                squares_x=self.sq_x.value(),
-                squares_y=self.sq_y.value(),
-                square_length_m=self.sq_len.value() / 1000.0,
-                marker_length_m=self.mk_len.value() / 1000.0,
-                dictionary=dictionary,
-                legacy_pattern=self.legacy.isChecked(),
-            )
-        if type_key == "aruco_grid":
-            return BoardSpec(
-                board_type="aruco_grid",
-                markers_x=self.mk_x.value(),
-                markers_y=self.mk_y.value(),
-                marker_length_m=self.mk_grid_len.value() / 1000.0,
-                marker_separation_m=self.mk_gap.value() / 1000.0,
-                dictionary=dictionary,
-            )
-        if self._custom_spec is None or self._custom_spec.layout is None:
-            raise ValueError("请先载入自定义板卡 JSON")
-        spec = BoardSpec.from_dict(self._custom_spec.to_dict())
-        spec.dictionary = dictionary
-        return spec
-
-    def _refresh_preview(self) -> None:
-        try:
-            spec = self._build_board_spec()
-            image = render_board_image(spec, dpi=220, margin_mm=10.0, max_size_px=520)
-            rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-            h, w, ch = rgb.shape
-            from PyQt5.QtGui import QImage
-
-            qimg = QImage(rgb.data, w, h, ch * w, QImage.Format_RGB888).copy()
-            pix = QPixmap.fromImage(qimg).scaled(
-                max(10, self.preview.width() - 10),
-                max(10, self.preview.height() - 10),
-                Qt.KeepAspectRatio,
-                Qt.SmoothTransformation,
-            )
-            self.preview.setStyleSheet(self._preview_style)
-            self.preview.setPixmap(pix)
-            width_mm, height_mm = spec.physical_size_m()
-            self.preview_caption.setText(
-                f"{width_mm * 1000:.0f} × {height_mm * 1000:.0f} mm\n{spec.describe()}"
-            )
-            self.preview_error.hide()
-        except Exception as exc:  # noqa: BLE001
-            self.preview.clear()
-            self.preview.setText("板卡参数无效")
-            self.preview.setStyleSheet(
-                f"background: #131C25; color: {theme.MUTED}; border: 1px solid "
-                f"{theme.LINE_HI}; border-radius: 7px; font-size: 10px;"
-            )
-            self.preview_error.setText(str(exc))
-            self.preview_error.show()
-            self.preview_caption.setText("—")
-
-    def _load_board(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "载入标定板配置",
-            str(Path.home()),
-            "Board (*.json *.yaml *.yml);;All files (*)",
-        )
-        if not path:
-            return
-        try:
-            doc = self._load_structured_file(path)
-            if isinstance(doc, dict) and isinstance(doc.get("board"), dict):
-                doc = doc["board"]
-            if not isinstance(doc, dict):
-                raise ValueError("板卡文件顶层必须是对象")
-            spec = BoardSpec.from_dict(doc)
-            spec.validate()
-            self._set_board_fields(spec)
-            self._mark_config_dirty()
-            self.message.emit("标定板配置已载入，点击应用后生效", "good")
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "板卡读取失败", str(exc))
-
-    def _export_board(self) -> None:
-        try:
-            spec = self._build_board_spec()
-            spec.validate()
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "板卡参数无效", str(exc))
-            return
-        default = str(Path.home() / f"caliboard_{spec.board_type}.png")
-        path, _ = QFileDialog.getSaveFileName(
-            self, "导出打印用标定板", default, "PNG image (*.png)"
-        )
-        if not path:
-            return
-        try:
-            image = render_board_image(spec, dpi=300, margin_mm=12.0)
-            if cv2.imwrite(path, image):
-                self.message.emit(f"标定板已导出：{Path(path).name}", "good")
-            else:
-                raise RuntimeError("无法写入文件")
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "导出失败", str(exc))
-
-    # --------------------------------------------------------------- apply
-    def collect_config(self) -> tuple[BoardSpec, np.ndarray, np.ndarray]:
-        spec = self._build_board_spec()
-        spec.validate()
-        fx, fy = self.fx.value(), self.fy.value()
-        cx, cy = self.cx.value(), self.cy.value()
-        if fx <= 0 or fy <= 0:
-            raise ValueError("fx 与 fy 必须大于 0")
-        K = np.array([[fx, 0.0, cx], [0.0, fy, cy], [0.0, 0.0, 1.0]])
-        dist = np.array([box.value() for box in self.dist_boxes], dtype=float)
-        return spec, K, dist
+    def collect_config(self):
+        if not self._intr:
+            raise ValueError("请先标定相机内参或导入内参 JSON。")
+        spec = self._dataset.board if self._dataset else BoardSpec()
+        return spec, self._intr["K"], self._intr["dist"]
 
     def _on_apply(self) -> None:
         try:

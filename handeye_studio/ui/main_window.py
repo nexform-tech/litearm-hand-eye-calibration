@@ -6,8 +6,9 @@ import datetime as _dt
 from pathlib import Path
 
 import cv2
-from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtGui import QFont, QIcon, QKeySequence
+import numpy as np
+from PyQt5.QtCore import Qt
+from PyQt5.QtGui import QKeySequence
 from PyQt5.QtWidgets import (
     QApplication,
     QDialog,
@@ -24,6 +25,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from ..core.boards import BoardSpec
 from ..core.calibration import solve_all
 from ..core.dataset import (
     MODE_EYE_IN_HAND,
@@ -37,6 +39,7 @@ from ..core.export import build_result_payload, write_result
 from ..state import AppState
 from . import theme
 from .capture_dialog import CaptureDialog
+from .camera_monitor import CameraMonitor, select_camera
 from .data_page import DataPage
 from .intrinsics_dialog import IntrinsicsDialog
 from .detect_page import DetectionPage
@@ -47,7 +50,6 @@ from .widgets import (
     ModeSwitch,
     StepItem,
     Toast,
-    glyph_pixmap,
 )
 
 MODE_TIPS = {
@@ -96,9 +98,13 @@ class MainWindow(QMainWindow):
         self._install_shortcuts()
         self._refresh_all()
         self.navigate(0, initial=True)
-        QTimer.singleShot(250, self._offer_demo_hint)
+        self.camera_monitor = CameraMonitor(self)
 
     # ------------------------------------------------------------------ UI
+    def closeEvent(self, event):
+        self.camera_monitor.stop()
+        super().closeEvent(event)
+
     def _build_ui(self) -> None:
         root = QWidget()
         root.setObjectName("Root")
@@ -113,7 +119,6 @@ class MainWindow(QMainWindow):
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
         outer.addLayout(body, 1)
-        body.addWidget(self._build_sidebar())
 
         content = QWidget()
         content_layout = QVBoxLayout(content)
@@ -122,6 +127,7 @@ class MainWindow(QMainWindow):
         body.addWidget(content, 1)
         self.pages = QStackedWidget()
         self.data_page = DataPage(self.project_root)
+        self.data_page.mode_actions.addWidget(self.mode_switch)
         self.detect_page = DetectionPage()
         self.results_page = ResultsPage()
         self.pages.addWidget(self.data_page)
@@ -135,103 +141,31 @@ class MainWindow(QMainWindow):
     def _build_header(self) -> QFrame:
         header = QFrame()
         header.setObjectName("Header")
-        header.setFixedHeight(78)
+        header.setFixedHeight(72)
         layout = QHBoxLayout(header)
         layout.setContentsMargins(22, 0, 22, 0)
-        layout.setSpacing(12)
+        layout.setSpacing(7)
 
         logo = LogoMark(42)
         layout.addWidget(logo)
-        title_box = QVBoxLayout()
-        title_box.setSpacing(1)
-        title = QLabel("手眼标定工作台")
-        title.setStyleSheet(
-            f"color: {theme.TEXT}; font-size: 17px; font-weight: 700;"
-        )
-        subtitle = QLabel("HAND–EYE CALIBRATION STUDIO")
-        subtitle_font = QFont(theme.FONT_UI)
-        subtitle_font.setPixelSize(8)
-        subtitle_font.setWeight(QFont.DemiBold)
-        subtitle_font.setLetterSpacing(QFont.AbsoluteSpacing, 1.7)
-        subtitle.setFont(subtitle_font)
-        subtitle.setStyleSheet(f"color: {theme.MUTED_DIM};")
-        title_box.addWidget(title)
-        title_box.addWidget(subtitle)
-        layout.addLayout(title_box)
-        layout.addStretch(1)
-
+        title = QLabel("手眼标定")
+        title.setStyleSheet(f"color: {theme.TEXT}; font-size: 18px; font-weight: 700;")
+        layout.addWidget(title)
+        layout.addSpacing(8)
+        self.step_data = StepItem(1, "标定准备", "安装方式与内参")
+        self.step_capture = StepItem(2, "手眼数据采集", "打开现场采集")
+        self.step_detect = StepItem(3, "检测复查", "筛选有效视角")
+        self.step_results = StepItem(4, "标定结果", "求解与导出")
+        for step in (self.step_data, self.step_capture, self.step_detect, self.step_results):
+            layout.addWidget(step, 1, Qt.AlignVCenter)
+        self.checklist = QPushButton("检查清单")
+        self.checklist.clicked.connect(self._show_checklist)
+        layout.addWidget(self.checklist)
         self.mode_switch = ModeSwitch()
-        layout.addWidget(self.mode_switch)
-        layout.addSpacing(6)
-        divider = QFrame()
-        divider.setObjectName("Divider")
-        divider.setFixedSize(1, 28)
-        layout.addWidget(divider)
-
         self.dataset_chip = Badge("未载入数据", "neutral")
-        self.dataset_chip.setMaximumWidth(220)
-        layout.addWidget(self.dataset_chip)
-        self.load_button = QPushButton("载入数据")
-        self.load_button.setProperty("variant", "primary")
-        self.load_button.setIcon(QIcon(glyph_pixmap("folder", "#06201C", 16)))
-        self.load_button.setCursor(Qt.PointingHandCursor)
-        layout.addWidget(self.load_button)
+        self.dataset_chip.setMaximumWidth(128)
+        layout.addWidget(self.dataset_chip, 0, Qt.AlignVCenter)
         return header
-
-    def _build_sidebar(self) -> QFrame:
-        sidebar = QFrame()
-        sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(232)
-        layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(14, 18, 14, 13)
-        layout.setSpacing(6)
-
-        kicker = QLabel("WORKFLOW")
-        kicker.setProperty("kicker", True)
-        layout.addWidget(kicker)
-        layout.addSpacing(4)
-        self.step_data = StepItem(1, "数据与板卡", "数据 · 内参 · 标定板")
-        self.step_detect = StepItem(2, "图像检测", "检测 · 筛选 · 质量")
-        self.step_results = StepItem(3, "求解与导出", "求解 · 对比 · 导出")
-        layout.addWidget(self.step_data)
-        layout.addWidget(self.step_detect)
-        layout.addWidget(self.step_results)
-        layout.addSpacing(10)
-
-        tip = QFrame()
-        tip.setProperty("panel", True)
-        tip_layout = QVBoxLayout(tip)
-        tip_layout.setContentsMargins(12, 11, 12, 12)
-        tip_layout.setSpacing(7)
-        self.tip_badge = Badge("EYE-IN-HAND", "accent")
-        tip_layout.addWidget(self.tip_badge, 0, Qt.AlignLeft)
-        self.tip_title = QLabel("眼在手上 · 检查清单")
-        self.tip_title.setStyleSheet(
-            f"color: {theme.TEXT_SOFT}; font-size: 11px; font-weight: 600;"
-        )
-        tip_layout.addWidget(self.tip_title)
-        self.tip_labels: list[QLabel] = []
-        for _ in range(4):
-            label = QLabel("")
-            label.setWordWrap(True)
-            label.setTextFormat(Qt.RichText)
-            label.setStyleSheet(
-                f"color: {theme.MUTED}; font-size: 10px; line-height: 1.35;"
-            )
-            tip_layout.addWidget(label)
-            self.tip_labels.append(label)
-        layout.addWidget(tip)
-        layout.addStretch(1)
-
-        version = QLabel("v1.0.0  ·  OpenCV " + cv2.__version__)
-        version.setStyleSheet(f"color: {theme.MUTED_DIM}; font-size: 9px;")
-        layout.addWidget(version)
-        convention = QLabel("T_A_B  ·  B → A")
-        convention.setStyleSheet(
-            f"color: {theme.MUTED_DIM}; font-size: 9px; font-family: 'DejaVu Sans Mono';"
-        )
-        layout.addWidget(convention)
-        return sidebar
 
     def _build_footer(self) -> QFrame:
         footer = QFrame()
@@ -242,7 +176,7 @@ class MainWindow(QMainWindow):
         layout.setSpacing(8)
         self.footer_status = QLabel("就绪")
         self.footer_status.setStyleSheet(
-            f"color: {theme.MUTED}; font-size: 10px;"
+            f"color: {theme.MUTED}; font-size: 11px;"
         )
         layout.addWidget(self.footer_status)
         layout.addStretch(1)
@@ -252,16 +186,17 @@ class MainWindow(QMainWindow):
         return footer
 
     def _wire_signals(self) -> None:
-        self.load_button.clicked.connect(self.choose_dataset)
         self.mode_switch.modeChanged.connect(self._mode_switch_requested)
         self.step_data.clicked.connect(lambda _n: self.navigate(0))
+        self.step_capture.clicked.connect(lambda _n: self.open_capture_dialog())
+        self.data_page.intrinsicsChanged.connect(self._update_steps)
         self.step_detect.clicked.connect(lambda _n: self.navigate(1))
         self.step_results.clicked.connect(lambda _n: self.navigate(2))
 
         self.data_page.browseRequested.connect(self.choose_dataset)
         self.data_page.pathDropped.connect(self.load_dataset_path)
         self.data_page.demoRequested.connect(self.load_demo)
-        self.data_page.configRequested.connect(self.apply_config)
+        self.data_page.configRequested.connect(self._review_dataset)
         self.data_page.captureRequested.connect(self.open_capture_dialog)
         self.data_page.intrinsicsCalibrationRequested.connect(
             self.open_intrinsics_dialog
@@ -287,8 +222,9 @@ class MainWindow(QMainWindow):
             ("Ctrl+E", self.export_result),
             ("F5", lambda: self.solve_calibration(True)),
             ("Ctrl+1", lambda: self.navigate(0)),
-            ("Ctrl+2", lambda: self.navigate(1)),
-            ("Ctrl+3", lambda: self.navigate(2)),
+            ("Ctrl+2", self.open_capture_dialog),
+            ("Ctrl+3", lambda: self.navigate(1)),
+            ("Ctrl+4", lambda: self.navigate(2)),
         ]
         for key, callback in bindings:
             shortcut = QShortcut(QKeySequence(key), self)
@@ -307,6 +243,8 @@ class MainWindow(QMainWindow):
         if self._busy and not initial:
             return
         index = max(0, min(2, int(index)))
+        if index and self.state.dataset is not None and not self._require_intrinsics():
+            return
         if index == 2 and not initial:
             if self.state.can_solve() and self.state.run is None:
                 if not self.solve_calibration(False):
@@ -365,18 +303,15 @@ class MainWindow(QMainWindow):
         self.state.attach_dataset(dataset)
         self.detect_page.reset_selection()
         self.data_page.set_dataset(dataset)
-        try:
-            spec, K, dist = self.data_page.collect_config()
-            self.state.board = spec
-            self.state.K = K
-            self.state.dist = dist
-            if not dataset.has_intrinsics:
-                self.show_toast("数据集未包含相机内参，已使用界面中的参数", "warn")
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "配置不完整", str(exc))
+        intr = self.data_page.intrinsics_payload()
+        self.state.K, self.state.dist = intr["K"], intr["dist"]
         self._refresh_header_dataset()
         self._refresh_all()
         self.set_footer(f"已载入 {len(dataset.samples)} 组数据")
+        if not intr["ready"]:
+            self.navigate(0)
+            self.set_footer("数据已载入，请先标定相机内参或加载内参文件", "warn")
+            return
         self.redetect(navigate_after=False, announce=False)
         self.show_toast(
             f"已载入 {dataset.name} · {len(dataset.samples)} 组数据", "good"
@@ -399,30 +334,32 @@ class MainWindow(QMainWindow):
         self.load_dataset_path(str(folder))
 
     def open_intrinsics_dialog(self) -> None:
+        self.camera_monitor.open_dialog(self._open_intrinsics_dialog)
+
+    def _open_intrinsics_dialog(self) -> None:
         if self._busy:
             return
-        try:
-            board, _K, _dist = self.data_page.collect_config()
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "配置不完整", f"请先检查标定板配置：\n{exc}")
-            return
+        board = BoardSpec()
         dialog = IntrinsicsDialog(
             self,
             board=board,
             project_root=self.project_root,
         )
+        select_camera(dialog, self.data_page.camera_selection(), dialog.camera_device)
         result = dialog.exec_()
         result_data = getattr(dialog, "result_data", None)
         dialog.deleteLater()
         if result == QDialog.Accepted and result_data:
-            self.data_page.apply_intrinsics(
-                result_data["K"],
-                result_data["dist"],
-                result_data["width"],
-                result_data["height"],
-                meta=result_data.get("meta"),
-                rms=result_data.get("rms"),
-            )
+            try:
+                self.data_page.apply_intrinsics(
+                    result_data["K"], result_data["dist"], result_data["width"],
+                    result_data["height"], meta=result_data.get("meta"),
+                    rms=result_data.get("rms"),
+                )
+            except ValueError as exc:
+                QMessageBox.warning(self, "未应用新内参", str(exc))
+                return
+            self.camera_monitor.refresh()
             path = result_data.get("path")
             self.show_toast(
                 f"相机内参已应用 · RMS {result_data['rms']:.3f} px",
@@ -436,19 +373,17 @@ class MainWindow(QMainWindow):
                     spec, K, dist = self.data_page.collect_config()
                     self.apply_config(
                         {"board": spec, "K": K, "dist": dist},
-                        _skip_intrinsics_check=True,
                     )
                 except Exception as exc:  # noqa: BLE001
                     QMessageBox.warning(self, "内参应用失败", str(exc))
 
     def open_capture_dialog(self) -> None:
+        self.camera_monitor.open_dialog(self._open_capture_dialog)
+
+    def _open_capture_dialog(self) -> None:
         if self._busy:
             return
-        try:
-            board, _K, _dist = self.data_page.collect_config()
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "配置不完整", f"请先检查标定板配置：\n{exc}")
-            return
+        board = BoardSpec()
         intr = self.data_page.intrinsics_payload()
         dialog = CaptureDialog(
             self,
@@ -464,15 +399,25 @@ class MainWindow(QMainWindow):
             intrinsics_source=str(intr["source"]),
             intrinsics_meta=intr.get("meta"),
         )
-        result = dialog.exec_()
+        select_camera(dialog, self.data_page.camera_selection(), dialog.camera_serial)
+        # Capture is modal. Restore the previously selected page on cancel.
+        previous = (self.step_data, self.step_detect, self.step_results)[self.pages.currentIndex()]
+        previous.set_active(False)
+        self.step_capture.set_active(True)
+        try:
+            result = dialog.exec_()
+        finally:
+            self.step_capture.set_active(False)
+            previous.set_active(True)
         captured_folder = getattr(dialog, "result_folder", None)
         session = getattr(dialog, "session", None)
         dialog.deleteLater()
         if result == QDialog.Accepted and captured_folder is not None:
             self.set_footer("现场采集完成，正在载入数据…", "good")
             self.load_dataset_path(str(captured_folder))
-            if self.state.dataset is not None:
-                self.navigate(1)
+            if not self.state.detections_done:
+                return
+            self.navigate(1)
             self.show_toast(
                 f"已载入现场采集数据 · {len(self.state.dataset.samples) if self.state.dataset else 0} 组",
                 "good",
@@ -482,19 +427,17 @@ class MainWindow(QMainWindow):
                 f"采集数据已保留在 {session.folder}", "warn", 3600
             )
 
-    def apply_config(
-        self, config: dict, *, _skip_intrinsics_check: bool = False
-    ) -> None:
-        if self._busy:
+    def _review_dataset(self, config):
+        if (self.state.detections_done and self.data_page.intrinsics_payload()["ready"]
+                and np.array_equal(config["K"], self.state.K)
+                and np.array_equal(config["dist"], self.state.dist)):
+            self.navigate(1)
             return
-        if not _skip_intrinsics_check and self.state.dataset is not None:
-            choice = self._ask_intrinsics("图像检测", allow_proceed=True)
-            if choice == "cancel":
-                return
-            if choice == "calibrate":
-                # The calibration dialog re-applies the config and re-detects.
-                self.open_intrinsics_dialog()
-                return
+        self.apply_config(config)
+
+    def apply_config(self, config: dict) -> None:
+        if self._busy or not self._require_intrinsics():
+            return
         self.state.board = config["board"]
         self.state.K = config["K"]
         self.state.dist = config["dist"]
@@ -515,7 +458,7 @@ class MainWindow(QMainWindow):
         if self.state.dataset is None:
             self.show_toast("请先载入数据集", "warn")
             return
-        if self.state.board is None or self.state.K is None or self.state.dist is None:
+        if self.state.K is None or self.state.dist is None:
             self.show_toast("请先确认标定板与相机内参", "warn")
             return
 
@@ -523,24 +466,35 @@ class MainWindow(QMainWindow):
         total = len(dataset.samples)
         self._set_busy(True)
         observations = []
+        wrong_layout = 0
+        mismatched = 0
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             self.detect_page.begin_detection(total)
             for i, sample in enumerate(dataset.samples):
                 image = cv2.imread(str(sample.image_path))
                 obs = None
-                if image is not None:
+                if image is not None and image.shape[:2] != (dataset.height, dataset.width):
+                    mismatched += 1
+                elif image is not None:
                     from ..core.boards import detect_board
 
                     try:
                         obs = detect_board(
                             image,
-                            self.state.board,
+                            dataset.board if dataset.board and dataset.board.legacy_pattern else None,
                             self.state.K,
                             self.state.dist,
                             min_corners=4,
                         )
                     except Exception:
+                        obs = None
+                if obs is not None:
+                    if dataset.board is None:
+                        dataset.board = self.state.board = obs.board
+                        self.state.min_corners = min(self.state.min_corners, obs.board.corner_count)
+                    elif obs.board != dataset.board:
+                        wrong_layout += 1
                         obs = None
                 observations.append(obs)
                 if i % 2 == 0 or i == total - 1:
@@ -554,6 +508,14 @@ class MainWindow(QMainWindow):
 
         self.state.observations = observations
         self.state.detections_done = True
+        self.data_page.set_review_ready()
+        issues = []
+        if mismatched:
+            issues.append(f"已跳过 {mismatched} 张分辨率不符的图像，要求 {dataset.width} × {dataset.height} px。")
+        if wrong_layout:
+            issues.append(f"已跳过 {wrong_layout} 张板型不符的图像，本组使用 {dataset.board.layout_name}。")
+        if issues:
+            self.data_page.dataset_hint.setText(" ".join(issues))
         self.state.invalidate_run()
         self.detect_page.set_state(self.state)
         self.results_page.set_state(self.state)
@@ -568,8 +530,8 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(
                     self,
                     "未检测到标定板",
-                    "没有任何图像检测到标定板。请核对板卡类型、字典、方格 / 标记尺寸，"
-                    "以及相机内参。",
+                    "未找到可用的标定板位姿。请确认使用标准板或旧版 5×5 内角点板，先正对相机、靠近并对焦，"
+                    "避免反光和运动模糊，并核对相机内参。",
                 )
         else:
             self.set_footer(f"检测完成 · {detected}/{total} 张检测成功 · {valid} 张通过")
@@ -581,81 +543,20 @@ class MainWindow(QMainWindow):
         if navigate_after:
             self.navigate(1)
 
-    def _ask_intrinsics(self, purpose: str, *, allow_proceed: bool) -> str:
-        """Ask the operator to determine camera intrinsics before using them.
-
-        Raw images are unaffected by intrinsics, but the board poses solved
-        from them (and therefore the hand-eye result) are not: a wrong K/dist
-        silently corrupts every detection.  This is why detection asks before
-        running, and why solving refuses to continue on built-in defaults.
-
-        Returns "ready" (nothing to ask), "proceed" (operator explicitly kept
-        the defaults, only offered while detecting), "calibrate" (open the
-        calibration dialog) or "cancel".
-        """
-        payload = self.data_page.intrinsics_payload()
-        if payload.get("ready"):
-            return "ready"
-        K = payload["K"]
-        size = f"{payload['width']}×{payload['height']}"
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Warning)
-        box.setWindowTitle("尚未确定相机内参")
-        if allow_proceed:
-            box.setText(f"{purpose}前需要先确定相机内参。")
-            box.setInformativeText(
-                f"当前使用的是内置默认内参（{size}，"
-                f"fx={K[0, 0]:.1f} px，fy={K[1, 1]:.1f} px）。"
-                "内参不参与成像，原始图片仍然可用；但它决定每张图的板卡位姿，"
-                "用默认值检测会让后续手眼结果明显偏差，之后必须用正确内参重新检测。\n\n"
-                "建议先「标定内参」，或通过「选择 JSON」载入内参文件。"
-            )
-        else:
-            box.setText(f"{purpose}前需要先确定相机内参。")
-            box.setInformativeText(
-                f"当前使用的是内置默认内参（{size}，"
-                f"fx={K[0, 0]:.1f} px，fy={K[1, 1]:.1f} px）。"
-                "用默认内参检测出的板卡位姿不正确，无法得到可信的手眼结果。\n\n"
-                "请先「标定内参」，或通过「选择 JSON」载入内参文件。"
-            )
-        calibrate = box.addButton("先去标定内参", QMessageBox.AcceptRole)
-        proceed = None
-        if allow_proceed:
-            proceed = box.addButton("仍用默认内参检测", QMessageBox.DestructiveRole)
-        cancel = box.addButton(QMessageBox.Cancel)
-        box.setDefaultButton(calibrate)
-        box.setEscapeButton(cancel)
-        box.exec_()
-        clicked = box.clickedButton()
-        if clicked is calibrate:
-            return "calibrate"
-        if proceed is not None and clicked is proceed:
-            return "proceed"
-        return "cancel"
+    def _require_intrinsics(self):
+        if self.data_page.intrinsics_payload()["ready"]:
+            return True
+        self.navigate(0)
+        self.show_toast("请先在「相机内参」中标定或加载内参文件", "warn")
+        return False
 
     def _request_redetect(self, *, navigate_after: bool = False) -> None:
-        """User-initiated detection: confirm intrinsics before using them."""
-        if self._busy:
-            return
-        choice = self._ask_intrinsics("图像检测", allow_proceed=True)
-        if choice == "cancel":
-            return
-        if choice == "calibrate":
-            # The calibration dialog re-applies the config and re-detects.
-            self.open_intrinsics_dialog()
-            return
-        self.redetect(navigate_after=navigate_after)
+        if not self._busy and self._require_intrinsics():
+            self.redetect(navigate_after=navigate_after)
 
     def solve_calibration(self, go_to_results: bool) -> bool:
-        if self._busy:
+        if self._busy or not self._require_intrinsics():
             return False
-        choice = self._ask_intrinsics("手眼标定", allow_proceed=False)
-        if choice == "cancel":
-            return False
-        if choice == "calibrate":
-            self.open_intrinsics_dialog()
-            if not self.data_page.intrinsics_payload().get("ready"):
-                return False
         if not self.state.can_solve():
             self.show_toast("至少需要 3 组有效位姿才能求解", "warn")
             if not go_to_results:
@@ -740,7 +641,6 @@ class MainWindow(QMainWindow):
     # --------------------------------------------------------------- updates
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
-        self.load_button.setDisabled(busy)
         self.mode_switch.setDisabled(busy)
         self.data_page.set_busy(busy)
         self.detect_page.set_busy(busy)
@@ -762,6 +662,7 @@ class MainWindow(QMainWindow):
                 self.state.selected_method = None
                 self.state.detections_done = False
             self.data_page.clear_dataset()
+            self.camera_monitor.last = None
             self.detect_page.set_state(self.state)
             self.results_page.set_state(self.state)
             self._refresh_header_dataset()
@@ -829,7 +730,7 @@ class MainWindow(QMainWindow):
             self.dataset_chip.setToolTip("")
             return
         name = self.state.dataset.name
-        text = name if len(name) <= 24 else name[:21] + "…"
+        text = self.dataset_chip.fontMetrics().elidedText(name, Qt.ElideMiddle, 104)
         self.dataset_chip.setText(text)
         self.dataset_chip.set_tone("good")
         self.dataset_chip.setToolTip(str(self.state.dataset.root))
@@ -841,7 +742,7 @@ class MainWindow(QMainWindow):
         total = len(self.state.dataset.samples)
         valid = len(self.state.included_indices)
         if not self.state.detections_done:
-            self.data_page.set_detection_status("待检测", "neutral")
+            self.data_page.set_detection_status("待获取内参" if self.state.K is None else "待检测", "neutral")
             return
         tone = "good" if valid >= 6 else "warn" if valid >= 3 else "bad"
         self.data_page.set_detection_status(f"通过 {valid}/{total}", tone)
@@ -851,12 +752,13 @@ class MainWindow(QMainWindow):
         total = len(dataset.samples) if dataset else 0
         valid = len(self.state.included_indices)
         intrinsics_ready = bool(self.data_page.intrinsics_payload().get("ready"))
-        if dataset is None:
-            self.step_data.set_status("ready" if self.pages.currentIndex() == 0 else "none", "待载入")
-        elif not intrinsics_ready:
-            self.step_data.set_status("warn", "待定内参")
+        if intrinsics_ready:
+            self.step_data.set_status("done", "已就绪")
+        elif dataset:
+            self.step_data.set_status("warn", "缺内参")
         else:
-            self.step_data.set_status("done", "已载入")
+            self.step_data.set_status("ready")
+        self.step_capture.set_status("done" if dataset else "none", f"{total} 组" if dataset else "")
         if dataset is None:
             self.step_detect.set_status("none", "")
         elif self.state.detections_done:
@@ -873,21 +775,12 @@ class MainWindow(QMainWindow):
 
     def _update_mode_tips(self) -> None:
         info = MODE_TIPS[self.state.mode]
-        if self.state.mode == MODE_EYE_IN_HAND:
-            self.tip_badge.setText("EYE-IN-HAND")
-            self.tip_badge.set_tone("accent")
-        else:
-            self.tip_badge.setText("EYE-TO-HAND")
-            self.tip_badge.set_tone("blue")
-        self.tip_title.setText(info["title"])
-        for label, text in zip(self.tip_labels, info["items"]):
-            label.setText(
-                f"<span style='color:{theme.ACCENT}'>•</span>&nbsp; {text}"
-            )
+        self.checklist.setToolTip("\n".join(info["items"]))
+        self.checklist.setText(MODE_LABELS[self.state.mode].split(" ")[0] + " · 清单")
 
-    def _offer_demo_hint(self) -> None:
-        if self.state.dataset is None:
-            self.show_toast("没有数据？可在数据集卡片中载入内置示例", "warn", 3200)
+    def _show_checklist(self) -> None:
+        info = MODE_TIPS[self.state.mode]
+        QMessageBox.information(self, info["title"], "\n\n".join("•  " + item for item in info["items"]))
 
     def set_footer(self, text: str, tone: str = "neutral") -> None:
         color = {
@@ -898,7 +791,7 @@ class MainWindow(QMainWindow):
             "accent": theme.ACCENT,
         }.get(tone, theme.MUTED)
         self.footer_status.setText(text)
-        self.footer_status.setStyleSheet(f"color: {color}; font-size: 10px;")
+        self.footer_status.setStyleSheet(f"color: {color}; font-size: 11px;")
 
     def show_toast(self, text: str, tone: str = "good", duration: int = 2600) -> None:
         self.toast.show_message(text, tone, duration)

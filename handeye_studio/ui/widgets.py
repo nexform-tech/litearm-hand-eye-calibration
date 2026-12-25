@@ -67,12 +67,12 @@ class Badge(QLabel):
 
     def set_tone(self, tone: str) -> None:
         styles = {
-            "neutral": (theme.MUTED, "#151F2A", theme.LINE_HI),
-            "accent": (theme.ACCENT, theme.ACCENT_WASH, "#25544E"),
-            "good": (theme.GREEN, theme.GREEN_WASH, "#245447"),
-            "warn": (theme.AMBER, theme.AMBER_WASH, "#5A4522"),
-            "bad": (theme.RED, theme.RED_WASH, "#5A2D33"),
-            "blue": (theme.BLUE, "#16243A", "#2D466B"),
+            "neutral": (theme.MUTED, "#F4F7FB", theme.LINE_HI),
+            "accent": (theme.ACCENT, theme.ACCENT_WASH, "#CDDCFA"),
+            "good": (theme.GREEN, theme.GREEN_WASH, "#C6E9D3"),
+            "warn": (theme.AMBER, theme.AMBER_WASH, "#F2C86B"),
+            "bad": (theme.RED, theme.RED_WASH, "#F3C9CA"),
+            "blue": (theme.BLUE, "#EAF2FF", "#CDDCFA"),
         }
         fg, bg, border = styles.get(tone, styles["neutral"])
         self.setStyleSheet(
@@ -190,6 +190,14 @@ def paint_glyph(
         painter.drawLine(
             QPointF(x + w * 0.62, y + h * 0.69), QPointF(x + w * 0.82, y + h * 0.50)
         )
+    elif name == "sliders":
+        for row, position in ((0.29, 0.36), (0.71, 0.64)):
+            level = y + row * h
+            knob = x + position * w
+            radius = w * 0.115
+            painter.drawLine(QPointF(x + w * 0.1, level), QPointF(knob - radius, level))
+            painter.drawLine(QPointF(knob + radius, level), QPointF(x + w * 0.9, level))
+            painter.drawEllipse(QPointF(knob, level), radius, radius)
     elif name == "grid":
         painter.drawRoundedRect(
             QRectF(x + w * 0.16, y + h * 0.16, w * 0.68, h * 0.68), 2, 2
@@ -261,10 +269,10 @@ class LogoMark(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         rect = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
         grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        grad.setColorAt(0, QColor("#15312F"))
-        grad.setColorAt(1, QColor("#0C171D"))
+        grad.setColorAt(0, QColor("#EAF2FF"))
+        grad.setColorAt(1, QColor("#F4F7FB"))
         p.setBrush(QBrush(grad))
-        _pen(p, "#2A5A54", 1.0)
+        _pen(p, "#CDDCFA", 1.0)
         p.drawRoundedRect(rect, 11, 11)
 
         accent = QColor(theme.ACCENT)
@@ -293,7 +301,7 @@ class LogoMark(QWidget):
             QPointF(w - inset, self.height() - inset),
             QPointF(w - inset, self.height() - inset - length),
         )
-        p.setBrush(QBrush(QColor("#0B1E20")))
+        p.setBrush(QBrush(QColor("#EAF2FF")))
         p.drawEllipse(QPointF(w / 2, self.height() / 2), 7.0, 7.0)
         p.setBrush(QBrush(accent))
         p.setPen(Qt.NoPen)
@@ -305,7 +313,7 @@ class ModeSwitch(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedSize(310, 54)
+        self.setFixedSize(332, 62)
         self.setCursor(Qt.PointingHandCursor)
         self.setMouseTracking(True)
         from ..core.dataset import MODE_EYE_IN_HAND, MODE_EYE_TO_HAND
@@ -373,7 +381,7 @@ class ModeSwitch(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         outer = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
-        p.setBrush(QColor("#0A121A"))
+        p.setBrush(QColor("#E4ECFA"))
         _pen(p, theme.LINE, 1.0)
         p.drawRoundedRect(outer, 12, 12)
 
@@ -391,26 +399,26 @@ class ModeSwitch(QWidget):
         for i, (mode, title, subtitle) in enumerate(labels):
             selected = mode == self._mode
             cell = QRectF(pad + i * half, pad, half, self.height() - 2 * pad)
-            main_color = QColor("#06201C" if selected else theme.TEXT_SOFT)
-            sub_color = QColor("#0C4A42" if selected else theme.MUTED_DIM)
+            main_color = QColor("#FFFFFF" if selected else theme.TEXT_SOFT)
+            sub_color = QColor("#FFFFFF" if selected else theme.MUTED_DIM)
             font = QFont(theme.FONT_UI)
-            font.setPixelSize(12)
+            font.setPixelSize(17)
             font.setWeight(QFont.DemiBold)
             p.setFont(font)
             p.setPen(main_color)
             p.drawText(
-                QRectF(cell.x(), cell.y() + 7, cell.width(), 19),
+                QRectF(cell.x(), cell.y() + 4, cell.width(), 26),
                 Qt.AlignHCenter | Qt.AlignVCenter,
                 title,
             )
             font2 = QFont(theme.FONT_UI)
-            font2.setPixelSize(8)
+            font2.setPixelSize(10)
             font2.setWeight(QFont.DemiBold)
             font2.setLetterSpacing(QFont.AbsoluteSpacing, 0.9)
             p.setFont(font2)
             p.setPen(sub_color)
             p.drawText(
-                QRectF(cell.x(), cell.y() + 26, cell.width(), 12),
+                QRectF(cell.x(), cell.y() + 31, cell.width(), 16),
                 Qt.AlignHCenter | Qt.AlignVCenter,
                 subtitle,
             )
@@ -433,14 +441,14 @@ class SetupDiagram(QWidget):
         w, h = self.width(), self.height()
         ground_y = h - 23.0
         # Faint work surface.
-        p.setPen(QPen(QColor("#20303D"), 1.0, Qt.DashLine))
+        p.setPen(QPen(QColor("#C3CBD6"), 1.0, Qt.DashLine))
         p.drawLine(QPointF(16, ground_y), QPointF(w - 16, ground_y))
 
         if self.mode == "eye_in_hand":
             self._draw_board(p, QPointF(w * 0.19, ground_y - 8))
             self._draw_arm(p, base=QPointF(w * 0.78, ground_y), camera=QPointF(w * 0.53, h * 0.43))
-            self._draw_camera(p, QPointF(w * 0.53, h * 0.43), QColor("#0A1A20"))
-            self._label(p, "标定板固定", QRectF(w * 0.08, h - 20, 120, 16), theme.MUTED)
+            self._draw_camera(p, QPointF(w * 0.53, h * 0.43), QColor("#EAF2FF"))
+            self._label(p, "标定板固定", QRectF(w * 0.05, 8, 120, 16), theme.MUTED)
             self._label(
                 p, "相机随末端运动", QRectF(w * 0.55, 8, w * 0.40, 16), theme.ACCENT, right=True
             )
@@ -456,7 +464,7 @@ class SetupDiagram(QWidget):
             p.drawLine(QPointF(cx - 13, ground_y), QPointF(cx, cy + 11))
             p.drawLine(QPointF(cx + 13, ground_y), QPointF(cx, cy + 11))
             p.drawLine(QPointF(cx, ground_y), QPointF(cx, cy + 11))
-            self._draw_camera(p, QPointF(cx, cy), QColor("#0A1A20"))
+            self._draw_camera(p, QPointF(cx, cy), QColor("#EAF2FF"))
             self._label(p, "相机固定", QRectF(w * 0.05, h - 20, 100, 16), theme.MUTED)
             self._label(
                 p, "标定板随末端运动", QRectF(w * 0.55, 8, w * 0.40, 16), theme.ACCENT, right=True
@@ -482,9 +490,9 @@ class SetupDiagram(QWidget):
     def _draw_camera(self, p: QPainter, center: QPointF, body: QColor) -> None:
         rect = QRectF(center.x() - 15, center.y() - 10, 30, 20)
         p.setBrush(body)
-        p.setPen(QPen(QColor("#3A6B66"), 1.2))
+        p.setPen(QPen(QColor("#CDDCFA"), 1.2))
         p.drawRoundedRect(rect, 4, 4)
-        p.setBrush(QColor("#2A5F5B"))
+        p.setBrush(QColor("#CDDCFA"))
         p.setPen(QPen(QColor(theme.ACCENT), 1.1))
         p.drawEllipse(center, 5.0, 5.0)
         p.setBrush(QColor(theme.ACCENT))
@@ -496,20 +504,20 @@ class SetupDiagram(QWidget):
         j1 = QPointF(base.x() - 3, base.y() - 34)
         j2 = QPointF(base.x() - 58, base.y() - 62)
         j3 = QPointF(camera.x() + 23, camera.y() - 19)
-        p.setPen(QPen(QColor("#3A4A59"), 5.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setPen(QPen(QColor("#C3CBD6"), 5.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.drawLine(base, j1)
         p.drawLine(j1, j2)
         p.drawLine(j2, j3)
         p.drawLine(j3, QPointF(camera.x() + 13, camera.y()))
-        p.setBrush(QColor("#1B2A36"))
-        p.setPen(QPen(QColor("#53687B"), 1.2))
+        p.setBrush(QColor("#F4F7FB"))
+        p.setPen(QPen(QColor("#5D6B7D"), 1.2))
         for point in (j1, j2, j3):
             p.drawEllipse(point, 5.0, 5.0)
         # Base.
-        p.setBrush(QColor("#223440"))
-        p.setPen(QPen(QColor("#506577"), 1.3))
+        p.setBrush(QColor("#C3CBD6"))
+        p.setPen(QPen(QColor("#5D6B7D"), 1.3))
         p.drawRoundedRect(QRectF(base.x() - 23, base.y() - 6, 46, 8), 2, 2)
-        p.setBrush(QColor("#2A3E4B"))
+        p.setBrush(QColor("#C3CBD6"))
         p.drawEllipse(QPointF(base.x(), base.y() - 10), 13, 5)
 
     def _draw_board(self, p: QPainter, center: QPointF, *, small: bool = False) -> None:
@@ -520,8 +528,8 @@ class SetupDiagram(QWidget):
         p.translate(rect.center())
         p.rotate(-7 if not small else -22)
         p.translate(-rect.center())
-        p.setBrush(QColor("#DCE6EC"))
-        p.setPen(QPen(QColor("#738694"), 1.0))
+        p.setBrush(QColor("#3C4A5C"))
+        p.setPen(QPen(QColor("#5D6B7D"), 1.0))
         p.drawRect(rect)
         cols, rows = 4, 3
         cell_w, cell_h = w / cols, h / rows
@@ -529,7 +537,7 @@ class SetupDiagram(QWidget):
         for r in range(rows):
             for c in range(cols):
                 if (r + c) % 2 == 0:
-                    p.setBrush(QColor("#23313C"))
+                    p.setBrush(QColor("#C3CBD6"))
                     cell = QRectF(
                         rect.x() + c * cell_w, rect.y() + r * cell_h, cell_w, cell_h
                     )
@@ -546,12 +554,12 @@ class StepItem(QFrame):
         self.setProperty("step", True)
         self.setProperty("active", False)
         self.setCursor(Qt.PointingHandCursor)
-        self.setMinimumHeight(58)
+        self.setMinimumHeight(54)
         self._state = "none"
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 8, 9, 8)
-        layout.setSpacing(10)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(7)
         self.number_label = QLabel(f"{number:02d}")
         self.number_label.setFixedSize(30, 30)
         self.number_label.setAlignment(Qt.AlignCenter)
@@ -562,14 +570,14 @@ class StepItem(QFrame):
         self.title_label = QLabel(title)
         self.title_label.setStyleSheet("font-size: 13px; font-weight: 600;")
         self.subtitle_label = QLabel(subtitle)
-        self.subtitle_label.setStyleSheet(f"color: {theme.MUTED_DIM}; font-size: 10px;")
+        self.subtitle_label.setStyleSheet(f"color: {theme.MUTED_DIM}; font-size: 11px;")
         text_box.addWidget(self.title_label)
         text_box.addWidget(self.subtitle_label)
         layout.addLayout(text_box, 1)
 
         self.status_label = QLabel("")
         self.status_label.setStyleSheet(
-            f"color: {theme.MUTED_DIM}; font-size: 9px; font-weight: 600;"
+            f"color: {theme.MUTED_DIM}; font-size: 11px; font-weight: 600;"
         )
         self.status_label.setAlignment(Qt.AlignRight | Qt.AlignTop)
         layout.addWidget(self.status_label, 0, Qt.AlignTop)
@@ -599,7 +607,7 @@ class StepItem(QFrame):
             "bad": theme.RED,
         }
         self.status_label.setStyleSheet(
-            f"color: {colors.get(state, theme.MUTED_DIM)}; font-size: 9px; font-weight: 600;"
+            f"color: {colors.get(state, theme.MUTED_DIM)}; font-size: 11px; font-weight: 600;"
         )
         self._update_number_style()
         self.update()
@@ -608,25 +616,25 @@ class StepItem(QFrame):
         if self._state == "done":
             style = (
                 f"background: {theme.ACCENT_WASH}; color: {theme.ACCENT}; "
-                f"border: 1px solid #27564F; border-radius: 15px; font-size: 10px; font-weight: 700;"
+                f"border: 1px solid #CDDCFA; border-radius: 15px; font-size: 11px; font-weight: 700;"
             )
             self.number_label.setText("✓")
         elif self._state in ("active", "ready"):
             style = (
-                f"background: #17242F; color: {theme.TEXT if self.property('active') else theme.TEXT_SOFT}; "
-                f"border: 1px solid {theme.LINE_HI}; border-radius: 15px; font-size: 10px; font-weight: 700;"
+                f"background: #F4F7FB; color: {theme.TEXT if self.property('active') else theme.TEXT_SOFT}; "
+                f"border: 1px solid {theme.LINE_HI}; border-radius: 15px; font-size: 11px; font-weight: 700;"
             )
             self.number_label.setText(f"{self.number:02d}")
         elif self._state == "warn":
             style = (
                 f"background: {theme.AMBER_WASH}; color: {theme.AMBER}; "
-                f"border: 1px solid #4C3B1D; border-radius: 15px; font-size: 10px; font-weight: 700;"
+                f"border: 1px solid #F2C86B; border-radius: 15px; font-size: 11px; font-weight: 700;"
             )
             self.number_label.setText(f"{self.number:02d}")
         else:
             style = (
-                f"background: #0E1821; color: {theme.MUTED_DIM}; "
-                f"border: 1px solid #1E2B38; border-radius: 15px; font-size: 10px; font-weight: 700;"
+                f"background: #F4F7FB; color: {theme.MUTED_DIM}; "
+                f"border: 1px solid #E4E9F0; border-radius: 15px; font-size: 11px; font-weight: 700;"
             )
             self.number_label.setText(f"{self.number:02d}")
         self.number_label.setStyleSheet(style)
@@ -645,7 +653,7 @@ class PageHeader(QWidget):
         layout.setSpacing(4)
         self.kicker = QLabel(kicker)
         self.kicker.setProperty("kicker", True)
-        layout.addWidget(self.kicker)
+        self.kicker.hide()
 
         row = QHBoxLayout()
         row.setSpacing(12)
@@ -673,6 +681,7 @@ class Card(QFrame):
         title: str | None = None,
         subtitle: str | None = None,
         *,
+        icon: str | None = None,
         margins: tuple[int, int, int, int] = (17, 15, 17, 16),
         spacing: int = 11,
         parent=None,
@@ -689,6 +698,11 @@ class Card(QFrame):
             header.setSpacing(8)
             title_label = QLabel(title)
             title_label.setProperty("section", True)
+            if icon:
+                mark = glyph_label(icon, theme.ACCENT, 26)
+                mark.setStyleSheet(f"background: {theme.ACCENT_WASH}; border-radius: 7px;")
+                header.addWidget(mark)
+                title_label.setStyleSheet("font-size: 16px; font-weight: 600;")
             header.addWidget(title_label)
             header.addStretch(1)
             header.addLayout(self.header_actions)
@@ -723,7 +737,7 @@ class MetricCard(Card):
         top.addWidget(dot)
         label = QLabel(title)
         label.setStyleSheet(
-            f"color: {theme.MUTED}; font-size: 10px; font-weight: 600;"
+            f"color: {theme.MUTED}; font-size: 11px; font-weight: 600;"
         )
         top.addWidget(label)
         top.addStretch(1)
@@ -744,7 +758,7 @@ class MetricCard(Card):
         value_row.addStretch(1)
         self.body.addLayout(value_row)
         self.hint = QLabel(hint)
-        self.hint.setStyleSheet(f"color: {theme.MUTED_DIM}; font-size: 10px;")
+        self.hint.setStyleSheet(f"color: {theme.MUTED_DIM}; font-size: 11px;")
         self.body.addWidget(self.hint)
 
     def set_value(self, value: str, hint: str | None = None) -> None:
@@ -873,7 +887,7 @@ class ImageCanvas(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         rect = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
-        p.setBrush(QColor("#0A1219"))
+        p.setBrush(QColor("#F4F7FB"))
         p.setPen(QPen(QColor(theme.LINE), 1.0))
         p.drawRoundedRect(rect, 10, 10)
 
@@ -886,7 +900,7 @@ class ImageCanvas(QWidget):
             p.setFont(theme.ui_font(12))
             p.drawText(self.rect(), Qt.AlignCenter, self._placeholder)
             # Subtle corner brackets.
-            p.setPen(QPen(QColor("#1E2D3A"), 1.0))
+            p.setPen(QPen(QColor("#C3CBD6"), 1.0))
             p.drawLine(18, 18, 42, 18)
             p.drawLine(18, 18, 18, 42)
             p.drawLine(self.width() - 18, self.height() - 18, self.width() - 42, self.height() - 18)
@@ -904,7 +918,7 @@ class ImageCanvas(QWidget):
 
         if self._zoom > 1.01:
             p.setClipping(False)
-            p.setBrush(QColor(7, 12, 17, 200))
+            p.setBrush(QColor(255, 255, 255, 230))
             p.setPen(Qt.NoPen)
             p.drawRoundedRect(
                 QRectF(self.width() - 102, self.height() - 30, 90, 20), 5, 5
@@ -922,8 +936,9 @@ class Toast(QFrame):
     def __init__(self, parent):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setObjectName("Toast")
         self.setStyleSheet(
-            "QFrame { background: #14212C; border: 1px solid #324555; "
+            "QFrame#Toast { background: #FFFFFF; border: 1px solid #C3CBD6; "
             "border-radius: 10px; }"
         )
         layout = QHBoxLayout(self)
@@ -932,7 +947,7 @@ class Toast(QFrame):
         self.icon = glyph_label("check", theme.ACCENT, 16)
         layout.addWidget(self.icon)
         self.label = QLabel("")
-        self.label.setStyleSheet("font-size: 12px; color: #DCE8F3;")
+        self.label.setStyleSheet("font-size: 12px; color: #17212F;")
         layout.addWidget(self.label)
         self._effect = QGraphicsOpacityEffect(self)
         self.setGraphicsEffect(self._effect)
@@ -1039,92 +1054,75 @@ class DatasetDropZone(QFrame):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setObjectName("DatasetDrop")
         self.setAcceptDrops(True)
         self.setCursor(Qt.PointingHandCursor)
         self.setMinimumHeight(102)
         self._loaded = False
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(18, 14, 16, 14)
-        layout.setSpacing(14)
-
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleName("选择数据集文件夹")
+        self.setToolTip("点击选择文件夹，或拖入文件夹（Ctrl+O）")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(5)
+        layout.addStretch()
         self.icon_holder = QLabel()
-        self.icon_holder.setPixmap(glyph_pixmap("folder", theme.MUTED, 32))
-        self.icon_holder.setFixedSize(40, 40)
-        self.icon_holder.setScaledContents(False)
-        self.icon_holder.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self.icon_holder, 0, Qt.AlignTop)
-
-        text_box = QVBoxLayout()
-        text_box.setSpacing(3)
-        self.title = QLabel("拖入数据集文件夹")
-        self.title.setStyleSheet(
-            f"color: {theme.TEXT}; font-size: 13px; font-weight: 600;"
-        )
-        self.subtitle = QLabel(
-            "或点击选择文件夹 · 支持 capture.json、poses.csv、manifest"
-        )
-        self.subtitle.setStyleSheet(f"color: {theme.MUTED_DIM}; font-size: 10px;")
+        self.title = QLabel()
+        self.subtitle = QLabel()
+        self.meta = QLabel()
+        for label in (self.icon_holder, self.title, self.subtitle, self.meta):
+            label.setTextFormat(Qt.PlainText)
+            label.setAlignment(Qt.AlignCenter)
+            label.setAttribute(Qt.WA_TransparentForMouseEvents)
+            label.setStyleSheet(f"color: {theme.MUTED}; font-size: 12px;")
+            layout.addWidget(label)
+        self.title.setStyleSheet(f"color: {theme.ACCENT}; font-size: 16px; font-weight: 600;")
+        self.title.setWordWrap(True)
         self.subtitle.setWordWrap(True)
-        text_box.addWidget(self.title)
-        text_box.addWidget(self.subtitle)
-        self.meta = QLabel("")
-        self.meta.setStyleSheet(f"color: {theme.MUTED}; font-size: 10px;")
-        self.meta.setWordWrap(True)
-        text_box.addWidget(self.meta)
-        layout.addLayout(text_box, 1)
-
-        from PyQt5.QtWidgets import QPushButton
-
-        self.button = QPushButton("选择文件夹")
-        self.button.setProperty("variant", "small")
-        self.button.setCursor(Qt.PointingHandCursor)
-        self.button.clicked.connect(self.browseRequested.emit)
-        layout.addWidget(self.button, 0, Qt.AlignVCenter)
-        self._apply_style()
+        layout.addStretch()
+        self.clear()
 
     def _apply_style(self) -> None:
-        if self._loaded:
-            self.setStyleSheet(
-                "QFrame { background: #0F1D21; border: 1px solid #27504B; "
-                "border-radius: 10px; }"
-            )
-        else:
-            self.setStyleSheet(
-                "QFrame { background: #0B131C; border: 1px dashed #2B3B4A; "
-                "border-radius: 10px; }"
-                "QFrame:hover { border-color: #3F635E; background: #0D1720; }"
-            )
+        border = "solid" if self._loaded else "dashed"
+        self.setStyleSheet(
+            f"QFrame#DatasetDrop {{ background: #F8FBFF; border: 1px {border} #AAC4F6; border-radius: 10px; }}"
+            "QFrame#DatasetDrop:hover, QFrame#DatasetDrop:focus { background: #EAF2FF; border-color: #2563EB; }"
+        )
 
     def set_dataset(self, name: str, meta: str) -> None:
         self._loaded = True
         self.title.setText(name)
         self.subtitle.setText(meta)
-        self.meta.setText("")
-        self.icon_holder.setPixmap(glyph_pixmap("check", theme.ACCENT, 30))
-        self.button.setText("更换数据集")
+        self.meta.show()
+        self.icon_holder.setPixmap(glyph_pixmap("check", theme.GREEN, 28))
         self._apply_style()
 
     def clear(self) -> None:
         self._loaded = False
-        self.title.setText("拖入数据集文件夹")
-        self.subtitle.setText(
-            "或点击选择文件夹 · 支持 capture.json、poses.csv、manifest"
-        )
-        self.meta.setText("")
-        self.icon_holder.setPixmap(glyph_pixmap("folder", theme.MUTED, 30))
-        self.button.setText("选择文件夹")
+        self.title.setText("点击选择或拖入数据集文件夹")
+        self.subtitle.setText("支持 capture.json、poses.csv 或 manifest 清单")
+        self.meta.hide()
+        self.icon_holder.setPixmap(glyph_pixmap("folder", theme.ACCENT, 32))
         self._apply_style()
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self.browseRequested.emit()
+            return
+        super().keyPressEvent(event)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
+            event.accept()
             self.browseRequested.emit()
+            return
         super().mousePressEvent(event)
 
     def dragEnterEvent(self, event) -> None:
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
             self.setStyleSheet(
-                "QFrame { background: #10201F; border: 1px dashed #35D6C2; "
+                "QFrame#DatasetDrop { background: #EAF7EF; border: 1px dashed #2563EB; "
                 "border-radius: 10px; }"
             )
 
@@ -1157,7 +1155,7 @@ class QualityBanner(QFrame):
         self.text.setWordWrap(True)
         layout.addWidget(self.text, 1)
         self.meta = QLabel("")
-        self.meta.setStyleSheet(f"color: {theme.MUTED}; font-size: 10px;")
+        self.meta.setStyleSheet(f"color: {theme.MUTED}; font-size: 11px;")
         layout.addWidget(self.meta, 0, Qt.AlignRight)
         self.set_quality("良好", theme.ACCENT, "标定完成")
 
@@ -1172,4 +1170,4 @@ class QualityBanner(QFrame):
 
     def set_meta(self, text: str, color: str = theme.MUTED) -> None:
         self.meta.setText(text)
-        self.meta.setStyleSheet(f"color: {color}; font-size: 10px;")
+        self.meta.setStyleSheet(f"color: {color}; font-size: 11px;")

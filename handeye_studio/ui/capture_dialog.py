@@ -38,14 +38,15 @@ from ..core.hardware import (
     CameraIntrinsics,
     LiteArmRobot,
     find_litearm_port,
+    litearm_available,
     format_pose,
     list_cameras_for_backend,
     preferred_resolution,
-    list_uvc_cameras,
-    litearm_available,
+    orbbec_available,
     realsense_available,
 )
-from ..core.intrinsics import camera_identity_matches
+from ..core.intrinsics import (camera_identity_matches, default_intrinsics_dir,
+                                list_saved_intrinsics, match_saved)
 from . import theme
 from .camera_worker import CameraWorker
 from .widgets import (
@@ -82,7 +83,7 @@ def _find_resolution_index(combo, size) -> int:
 
 
 class CaptureDialog(QDialog):
-    """Modal capture workspace.  The robot is read-only unless zero-g is enabled."""
+    """Modal capture workspace.  Read poses by default, with optional zero-gravity teaching."""
 
     def __init__(
         self,
@@ -123,6 +124,9 @@ class CaptureDialog(QDialog):
         self.intrinsics_ready = bool(intrinsics_ready)
         self.intrinsics_source = intrinsics_source
         self.intrinsics_meta = intrinsics_meta or {}
+        self._page_model = (self.K, self.dist, self.intrinsics_size, self.intrinsics_ready,
+                            self.intrinsics_source, self.intrinsics_meta)
+        self._saved_models = list_saved_intrinsics(default_intrinsics_dir(self.project_root))
         self.result_folder: Path | None = None
 
         stamp = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -168,21 +172,27 @@ class CaptureDialog(QDialog):
         meta_path = str(self.intrinsics_meta.get("path") or "")
         if not meta_backend and meta_path.startswith("/dev/video"):
             meta_backend = "uvc"
-        if meta_backend == "uvc" and self._current_backend() != "uvc":
+        if meta_backend in ("uvc", "orbbec") and self._current_backend() != meta_backend:
             try:
-                if list_uvc_cameras():
-                    self.camera_backend.setCurrentIndex(1)
+                if list_cameras_for_backend(meta_backend):
+                    index = self.camera_backend.findData(meta_backend)
+                    if index >= 0:
+                        self.camera_backend.setCurrentIndex(index)
             except Exception:
                 pass
         if (
             self._current_backend() == "realsense"
             and self.camera_serial.currentData() is None
         ):
-            try:
-                if list_uvc_cameras():
-                    self.camera_backend.setCurrentIndex(1)
-            except Exception:
-                pass
+            for fallback in ("orbbec", "uvc"):
+                try:
+                    if list_cameras_for_backend(fallback):
+                        index = self.camera_backend.findData(fallback)
+                        if index >= 0:
+                            self.camera_backend.setCurrentIndex(index)
+                        break
+                except Exception:
+                    continue
         if not self._litearm_ok:
             self.robot_hint.setText(
                 "当前 Python 环境找不到 litearm SDK；数据导入与标定仍可正常使用。"
@@ -199,8 +209,7 @@ class CaptureDialog(QDialog):
         header = PageHeader(
             "LIVE ACQUISITION",
             "现场采集",
-            "连接相机和机械臂后采集“图像 + 当前末端位姿”。机械臂默认只读；"
-            "本工具不会发送任何运动指令。",
+            "连接相机和机械臂，待机械臂停稳后采集图像和末端位姿。",
         )
         self.mode_badge = badge(MODE_EN_LABELS.get(self.mode, self.mode), "accent")
         header.add_action(self.mode_badge)
@@ -282,7 +291,7 @@ class CaptureDialog(QDialog):
         self.capture_button.setObjectName("capture_button")
         self.capture_button.setProperty("variant", "primary")
         self.capture_button.setIcon(
-            QIcon(glyph_pixmap("camera", "#06201C", 18))
+            QIcon(glyph_pixmap("camera", "#FFFFFF", 18))
         )
         self.capture_button.setMinimumSize(174, 40)
         self.capture_button.setCursor(Qt.PointingHandCursor)
@@ -318,7 +327,7 @@ class CaptureDialog(QDialog):
         info_layout.addWidget(self.corners_badge)
         info_layout.addWidget(self.reproj_badge)
         info_layout.addStretch(1)
-        self.intrinsics_label = QLabel("RealSense 内参将在连接后读取")
+        self.intrinsics_label = QLabel("相机内参将在连接后读取")
         self.intrinsics_label.setStyleSheet(
             f"color: {theme.MUTED_DIM}; font-size: 9px;"
         )
@@ -329,7 +338,7 @@ class CaptureDialog(QDialog):
         self.camera_warning.setWordWrap(True)
         self.camera_warning.setStyleSheet(
             f"color: {theme.AMBER}; background: {theme.AMBER_WASH}; "
-            "border: 1px solid #4C3B1D; border-radius: 6px; padding: 5px 8px; "
+            "border: 1px solid #F2C86B; border-radius: 6px; padding: 5px 8px; "
             "font-size: 9px;"
         )
         self.camera_warning.hide()
@@ -385,6 +394,7 @@ class CaptureDialog(QDialog):
         self.camera_backend = QComboBox()
         self.camera_backend.addItem("Intel RealSense", "realsense")
         self.camera_backend.addItem("USB 相机 / UVC", "uvc")
+        self.camera_backend.addItem("Orbbec（Gemini 等）", "orbbec")
         self.camera_backend.currentIndexChanged.connect(self._backend_changed)
         card.body.addWidget(self.camera_backend)
 
@@ -405,6 +415,7 @@ class CaptureDialog(QDialog):
         camera_cfg = QHBoxLayout()
         camera_cfg.setSpacing(6)
         self.camera_resolution = QComboBox()
+        self.camera_resolution.currentIndexChanged.connect(self._resolution_changed)
         self.camera_fps = QComboBox()
         for fps in (30, 15, 6):
             self.camera_fps.addItem(f"{fps} fps", fps)
@@ -479,11 +490,36 @@ class CaptureDialog(QDialog):
             pose_layout.addWidget(label)
         card.body.addWidget(pose_panel)
 
-        self.zero_g_check = QCheckBox("拖拽示教（zero-g）")
-        self.zero_g_check.setToolTip(
-            "开启后机械臂进入柔顺模式；它会因重力下落，必须托住机械臂"
+        zero_g_note = QLabel(
+            "请先设定标定板的前馈参数，再使能机械臂。\n"
+            "托住机械臂后，点击下方按钮并确认。"
         )
-        self.zero_g_check.stateChanged.connect(self._zero_g_changed)
+        zero_g_note.setWordWrap(True)
+        zero_g_note.setStyleSheet(
+            f"color: {theme.AMBER}; background: {theme.AMBER_WASH}; "
+            "border: 1px solid #F2CF80; border-radius: 6px; padding: 7px 9px; "
+            "font-size: 11px; font-weight: 600;"
+        )
+        card.body.addWidget(zero_g_note)
+        self.zero_g_check = QPushButton("启动零重力（拖拽示教）")
+        self.zero_g_check.setAutoDefault(False)
+        self.zero_g_check.setCheckable(True)
+        self.zero_g_check.setEnabled(False)
+        self.zero_g_check.setMinimumHeight(42)
+        self.zero_g_check.setStyleSheet("""
+            QPushButton {
+                background: #2563EB; color: white; border: 1px solid #1D4ED8;
+                border-radius: 8px; padding: 8px; font-size: 14px; font-weight: 700;
+            }
+            QPushButton:hover { background: #1D4ED8; }
+            QPushButton:pressed { background: #1E40AF; }
+            QPushButton:checked { background: #B42318; border-color: #912018; }
+            QPushButton:checked:hover { background: #912018; }
+            QPushButton:disabled {
+                background: #E2E8F0; color: #475569; border-color: #B4C2D4;
+            }
+        """)
+        self.zero_g_check.clicked.connect(self._zero_g_changed)
         card.body.addWidget(self.zero_g_check)
         self.zero_g_warning = QLabel(
             "零重力已开启：机械臂失去位置保持力，请托住！关闭窗口会自动退出。"
@@ -491,7 +527,7 @@ class CaptureDialog(QDialog):
         self.zero_g_warning.setWordWrap(True)
         self.zero_g_warning.setStyleSheet(
             f"color: {theme.RED}; background: {theme.RED_WASH}; "
-            "border: 1px solid #5A2D33; border-radius: 6px; padding: 5px 8px; "
+            "border: 1px solid #F3C9CA; border-radius: 6px; padding: 5px 8px; "
             "font-size: 9px; font-weight: 600;"
         )
         self.zero_g_warning.hide()
@@ -507,10 +543,10 @@ class CaptureDialog(QDialog):
         self.instruction = QLabel("")
         self.instruction.setWordWrap(True)
         self.instruction.setStyleSheet(
-            f"color: {theme.TEXT_SOFT}; font-size: 10px;"
+            f"color: {theme.TEXT_SOFT}; font-size: 11px;"
         )
         card.body.addWidget(self.instruction)
-        self.board_label = QLabel(self.board.describe())
+        self.board_label = QLabel("自动识别标准板或旧版 5×5 内角点板")
         self.board_label.setWordWrap(True)
         self.board_label.setStyleSheet(f"color: {theme.MUTED}; font-size: 9px;")
         card.body.addWidget(self.board_label)
@@ -590,7 +626,7 @@ class CaptureDialog(QDialog):
         self.camera_resolution.blockSignals(True)
         self.camera_resolution.clear()
         sizes: list[tuple[int, int]] = []
-        if backend == "uvc" and isinstance(device, CameraDevice):
+        if backend in ("uvc", "orbbec") and isinstance(device, CameraDevice):
             sizes = list(device.resolutions)
         else:
             sizes = [(640, 480), (848, 480), (960, 540), (1280, 720)]
@@ -599,8 +635,16 @@ class CaptureDialog(QDialog):
         for w, h in sizes:
             self.camera_resolution.addItem(f"{w} × {h}", (int(w), int(h)))
         chosen = None
-        if backend == "uvc" and self.intrinsics_size in sizes:
-            chosen = self.intrinsics_size
+        if backend == "uvc" and isinstance(device, CameraDevice):
+            identifier = self._selected_device_identifier()
+            if self._page_model[2] in sizes and camera_identity_matches(self._page_model[5], backend, identifier):
+                chosen = self._page_model[2]
+            else:
+                for record in self._saved_models:
+                    size = (record.width, record.height)
+                    if size in sizes and match_saved([record], backend, identifier, size, live_name=device.name):
+                        chosen = size
+                        break
         if chosen is None and previous in sizes:
             chosen = previous
         if chosen is None:
@@ -651,12 +695,7 @@ class CaptureDialog(QDialog):
         )
 
     def _intrinsics_must_match_device(self) -> bool:
-        """Freshly calibrated intrinsics are device-bound.
-
-        Manually entered, dataset-provided or JSON intrinsics are explicit
-        user choices and keep the previous permissive behaviour.
-        """
-        return self.intrinsics_source == "calibrated"
+        return self.intrinsics_source != "json" or bool(self._expected_device_path())
 
     def _intrinsics_from_other_device(self) -> bool:
         """True when device-bound intrinsics cannot be verified for this camera."""
@@ -697,12 +736,22 @@ class CaptureDialog(QDialog):
             )
             self.camera_badge.setText("不可用")
             self.camera_badge.set_tone("bad")
+        elif backend == "orbbec" and not orbbec_available():
+            self.camera_serial.addItem("未安装 pyorbbecsdk", None)
+            self.camera_hint.setText(
+                "安装 Orbbec Python SDK（pyorbbecsdk）并检查 udev 规则后可连接相机。"
+            )
+            self.camera_badge.setText("不可用")
+            self.camera_badge.set_tone("bad")
         elif not devices:
             if backend == "uvc":
                 self.camera_serial.addItem("未发现 UVC 相机", None)
                 self.camera_hint.setText(
                     "检查 /dev/video*、USB 连接和当前用户对 video 设备的访问权限。"
                 )
+            elif backend == "orbbec":
+                self.camera_serial.addItem("未发现 Orbbec 相机", None)
+                self.camera_hint.setText("检查 USB 线缆和相机连接，必要时重新插拔。")
             else:
                 self.camera_serial.addItem("未发现 RealSense", None)
                 self.camera_hint.setText("检查 USB3 线缆和设备是否被其他进程占用。")
@@ -723,6 +772,10 @@ class CaptureDialog(QDialog):
                     f"发现 {len(devices)} 台 UVC 相机，尚未启动视频流。"
                     "高分辨率建议使用 USB3 接口。"
                 )
+            elif backend == "orbbec":
+                self.camera_hint.setText(
+                    f"发现 {len(devices)} 台 Orbbec 相机，尚未启动视频流。"
+                )
             else:
                 self.camera_hint.setText(
                     f"发现 {len(devices)} 台 RealSense，尚未启动视频流。"
@@ -732,24 +785,45 @@ class CaptureDialog(QDialog):
         self._refresh_camera_hints()
         self._update_actions()
 
+    def _resolution_changed(self, _index):
+        self._refresh_camera_hints()
+        self._update_actions()
+
     def _refresh_camera_hints(self) -> None:
+        if not self._camera_connected and not self._camera_starting:
+            (self.K, self.dist, self.intrinsics_size, self.intrinsics_ready,
+             self.intrinsics_source, self.intrinsics_meta) = self._page_model
+            size = self._selected_size()
+            if not (self._selected_device_matches_intrinsics() and self.intrinsics_size == size
+                    and self.intrinsics_source in ("json", "calibrated")):
+                record = match_saved(self._saved_models, self._current_backend(),
+                                     self._selected_device_identifier(), size,
+                                     live_name=getattr(self.camera_serial.currentData(), "name", ""))
+                if record:
+                    self.K, self.dist = record.K, record.dist
+                    self.intrinsics_size, self.intrinsics_ready = size, True
+                    self.intrinsics_source, self.intrinsics_meta = "saved", record.camera_meta()
+                    self.intrinsics_meta["path"] = self._selected_device_identifier()
+
         backend = self._current_backend()
         device = self.camera_serial.currentData()
         if backend == "uvc":
             if not self._page_intrinsics_valid():
                 self.camera_intrinsics_hint.setText(
-                    "UVC 相机没有出厂内参。请先在“数据与板卡”页完成相机内参标定。"
+                    "UVC 相机没有出厂内参。请先在“标定准备”页完成相机内参标定。"
                 )
                 self.camera_intrinsics_hint.setStyleSheet(
                     f"color: {theme.AMBER}; font-size: 9px;"
                 )
             else:
                 w, h = self.intrinsics_size
+                source = {"saved": "本地自动匹配", "json": "导入文件", "calibrated": "现场标定",
+                          "dataset": "数据集"}.get(self.intrinsics_source, "已配置")
                 fx = self.K[0, 0]
                 fy = self.K[1, 1]
                 self.camera_intrinsics_hint.setText(
-                    f"使用界面内参：{w}×{h} · fx {fx:.1f} · fy {fy:.1f}"
-                    f"（{self.intrinsics_source or '手动/已标定'}）"
+                    f"使用软件内参：{w}×{h} · fx {fx:.1f} · fy {fy:.1f}"
+                    f"（{source}）"
                 )
                 self.camera_intrinsics_hint.setStyleSheet(
                     f"color: {theme.GREEN}; font-size: 9px;"
@@ -779,9 +853,10 @@ class CaptureDialog(QDialog):
                 and self.intrinsics_size == self._selected_size()
                 and self._selected_device_matches_intrinsics()
             )
-            if use_override:
+            label = "RealSense" if backend == "realsense" else "Orbbec"
+            if use_override and self.intrinsics_source != "factory":
                 self.camera_intrinsics_hint.setText(
-                    "RealSense 将使用界面内参（分辨率与当前流一致）"
+                    f"{label} 将使用软件内参（分辨率与当前流一致）"
                 )
                 self.camera_intrinsics_hint.setStyleSheet(
                     f"color: {theme.GREEN}; font-size: 9px;"
@@ -789,6 +864,8 @@ class CaptureDialog(QDialog):
             else:
                 self.camera_intrinsics_hint.setText(
                     "RealSense 使用相机出厂内参。"
+                    if backend == "realsense"
+                    else "Orbbec 按彩色流配置读取并检查出厂内参。"
                 )
                 self.camera_intrinsics_hint.setStyleSheet(
                     f"color: {theme.MUTED_DIM}; font-size: 9px;"
@@ -813,7 +890,7 @@ class CaptureDialog(QDialog):
         backend = self._current_backend()
         if backend == "uvc" and not self._page_intrinsics_valid():
             self._set_message(
-                "UVC 相机需要先标定内参，请在“数据与板卡”页完成。", "warn"
+                "UVC 相机需要先标定内参，请在“标定准备”页完成。", "warn"
             )
             return
         if backend == "uvc" and self._intrinsics_from_other_device():
@@ -825,7 +902,7 @@ class CaptureDialog(QDialog):
         width, height = self.camera_resolution.currentData()
         if backend == "uvc" and self.intrinsics_size != (int(width), int(height)):
             self._set_message(
-                "当前分辨率与界面内参标定分辨率不一致，请重新标定内参。", "warn"
+                "当前分辨率与软件内参标定分辨率不一致，请重新标定内参。", "warn"
             )
             return
         fps = self.camera_fps.currentData()
@@ -838,7 +915,7 @@ class CaptureDialog(QDialog):
             # UVC has no factory model, so its page intrinsics are required.
             # RealSense keeps factory intrinsics unless the saved calibration
             # explicitly belongs to this exact device (serial match).
-            if backend == "uvc" or self._selected_device_matches_intrinsics():
+            if self.intrinsics_source != "factory" and (backend == "uvc" or self._selected_device_matches_intrinsics()):
                 use_K = self.K
                 use_dist = self.dist
         self._camera_starting = True
@@ -848,7 +925,7 @@ class CaptureDialog(QDialog):
         self.camera_button.setText("正在连接…")
         self.camera_button.setEnabled(False)
         self._set_controls_enabled(False)
-        label = "UVC" if backend == "uvc" else "RealSense"
+        label = {"uvc": "UVC", "orbbec": "Orbbec"}.get(backend, "RealSense")
         self._set_message(f"正在启动 {label} 视频流…", "neutral")
         QApplication.processEvents()
 
@@ -896,11 +973,17 @@ class CaptureDialog(QDialog):
             f"{info.name} · {info.serial} · {info.width}×{info.height} @ {info.fps}fps"
         )
         self.resolution_badge.setText(f"{info.width}×{info.height}")
-        source = "界面内参" if info.model in ("user", "uvc") else info.model
+        if info.model in ("user", "uvc") or self._current_backend() == "uvc":
+            source = {"calibrated": "现场标定", "saved": "本地自动匹配",
+                      "json": "已加载文件", "dataset": "数据集"}.get(self.intrinsics_source, "软件内参")
+        else:
+            source = "Orbbec SDK 内参" if self._current_backend() == "orbbec" else "RealSense 出厂内参"
         self.intrinsics_label.setText(
             f"fx {info.fx:.1f} · fy {info.fy:.1f} · {source}"
         )
         self._refresh_camera_hints()
+        if info.warning and self._current_backend() in ("realsense", "orbbec"):
+            self.intrinsics_label.setText("出厂内参不可用 · 仅预览")
         if info.warning:
             self.camera_warning.setText(info.warning)
             self.camera_warning.show()
@@ -1017,12 +1100,21 @@ class CaptureDialog(QDialog):
                 fps = (len(self._frame_times) - 1) / elapsed if elapsed > 0 else 0
                 self.fps_badge.setText(f"{fps:.0f} fps")
                 self.fps_badge.set_tone("good" if fps >= 8 else "warn")
+        if self._camera_info.warning and self._current_backend() in ("realsense", "orbbec"):
+            self._latest_obs = None
+            self.detect_badge.setText("待标定内参")
+            self.detect_badge.set_tone("warn")
+            self.canvas.set_bgr(frame, reset_view=self._first_frame)
+            self._first_frame = False
+            self._update_actions()
+            self._update_hint()
+            return
         if now - self._last_detect_at >= 1.0 / 8.0:
             self._last_detect_at = now
             try:
                 self._latest_obs = detect_board(
                     frame,
-                    self.board,
+                    self.board if self.session else None,
                     self._camera_info.K,
                     self._camera_info.dist,
                     min_corners=4,
@@ -1064,7 +1156,9 @@ class CaptureDialog(QDialog):
             self.reproj_badge.setText("误差 —")
             self.reproj_badge.set_tone("neutral")
             return
-        self.corners_badge.setText(f"{obs.n_corners} 角点")
+        self.board = obs.board
+        self.board_label.setText(self.board.describe())
+        self.corners_badge.setText(f"{obs.n_corners}/{obs.board.corner_count} 角点")
         self.reproj_badge.setText(f"{obs.reproj_px:.2f} px")
         enough = obs.n_corners >= self.min_corners
         good_error = obs.reproj_px <= self.max_reproj_px
@@ -1137,10 +1231,6 @@ class CaptureDialog(QDialog):
 
     def _disconnect_robot(self, *, silent: bool = False) -> None:
         self._pose_timer.stop()
-        if self.zero_g_check.isChecked():
-            self.zero_g_check.blockSignals(True)
-            self.zero_g_check.setChecked(False)
-            self.zero_g_check.blockSignals(False)
         self._robot.zero_g_stop()
         self._robot.disconnect()
         self._robot_connected = False
@@ -1151,11 +1241,11 @@ class CaptureDialog(QDialog):
         self.robot_button.setText("连接机械臂")
         self.robot_button.setEnabled(True)
         self.port_edit.setEnabled(True)
-        self.zero_g_check.setChecked(False)
+        self._show_zero_g_state(False)
         self.zero_g_check.setEnabled(False)
-        self.zero_g_warning.hide()
         self.pose_pos.setText("—")
         self.pose_rpy.setText("—")
+        self.robot_hint.show()
         self.robot_hint.setText("只读连接 · 不会使能或主动移动机械臂")
         self._update_actions()
         self._update_hint()
@@ -1197,35 +1287,39 @@ class CaptureDialog(QDialog):
         self._update_actions()
         self._update_hint()
 
-    def _zero_g_changed(self, state: int) -> None:
+    def _show_zero_g_state(self, active: bool) -> None:
+        self.zero_g_check.setChecked(active)
+        self.zero_g_check.setText("关闭零重力" if active else "启动零重力（拖拽示教）")
+        self.robot_hint.setVisible(not active)
+        self.zero_g_warning.setVisible(active)
+
+    def _zero_g_changed(self, checked: bool) -> None:
         if not self._robot_connected:
+            self._show_zero_g_state(False)
             return
-        if state == Qt.Checked:
+        if checked:
+            # Display the active state only after confirmation and SDK success.
+            self.zero_g_check.setChecked(False)
             answer = QMessageBox.question(
                 self,
-                "开启零重力拖拽？",
+                "启动零重力模式？",
+                "请确认已设定标定板的前馈参数，且机械臂已使能。\n\n"
                 "零重力模式会让机械臂失去位置保持力，可能因重力下落。\n"
                 "请先托住机械臂，再继续。",
                 QMessageBox.Yes | QMessageBox.No,
                 QMessageBox.No,
             )
-            if answer != QMessageBox.Yes:
-                self.zero_g_check.blockSignals(True)
-                self.zero_g_check.setChecked(False)
-                self.zero_g_check.blockSignals(False)
+            if answer != QMessageBox.Yes or not self._robot_connected:
                 return
             try:
                 self._robot.zero_g_start()
-                self.zero_g_warning.show()
+                self._show_zero_g_state(True)
                 self._set_message("零重力拖拽已开启，请托住机械臂", "warn")
             except Exception as exc:  # noqa: BLE001
-                self.zero_g_check.blockSignals(True)
-                self.zero_g_check.setChecked(False)
-                self.zero_g_check.blockSignals(False)
                 QMessageBox.warning(self, "zero-g 开启失败", str(exc))
         else:
             self._robot.zero_g_stop()
-            self.zero_g_warning.hide()
+            self._show_zero_g_state(False)
             self._set_message("零重力拖拽已关闭", "neutral")
 
     # -------------------------------------------------------------- capture
@@ -1251,8 +1345,11 @@ class CaptureDialog(QDialog):
         if self._latest_frame is None or self._camera_info is None:
             self._set_message("没有可用的相机画面", "bad")
             return
+        if self._camera_info.warning and self._current_backend() in ("realsense", "orbbec"):
+            self._set_message(self._camera_info.warning, "bad")
+            return
         if not self._robot_connected:
-            self._set_message("请先连接机械臂", "bad")
+            self._set_message("请连接机械臂以读取末端位姿。", "bad")
             return
         if self._camera_worker is None or not self._camera_connected:
             self._set_message("相机尚未就绪", "bad")
@@ -1324,7 +1421,7 @@ class CaptureDialog(QDialog):
         self._add_thumbnail(record)
         self._refresh_gallery_state()
         self._set_message(
-            f"已采集 #{record.index} · {obs.n_corners} 角点 · "
+            f"已采集 #{record.index} · {obs.n_corners}/{obs.board.corner_count} 角点 · "
             f"{obs.reproj_px:.2f} px",
             "good",
         )
@@ -1424,7 +1521,8 @@ class CaptureDialog(QDialog):
         uvc_ready = (
             self._page_intrinsics_valid()
             and self._selected_size() == tuple(self.intrinsics_size or ())
-            and self._selected_device_matches_intrinsics()
+            and (self._selected_device_matches_intrinsics() or
+                 (self.intrinsics_source == "json" and not self._expected_device_path()))
         )
         if not self._camera_starting:
             camera_available = isinstance(
@@ -1434,7 +1532,7 @@ class CaptureDialog(QDialog):
             self.camera_backend.setEnabled(editable)
             self.camera_serial.setEnabled(camera_available and editable)
             self.camera_resolution.setEnabled(
-                backend != "uvc" and camera_available and editable
+                camera_available and editable
             )
             self.camera_fps.setEnabled(camera_available and editable)
             self.refresh_camera.setEnabled(editable)
@@ -1478,7 +1576,7 @@ class CaptureDialog(QDialog):
         )
         self.capture_button.setEnabled(self._can_capture())
         self.capture_button.setToolTip(
-            "" if self._can_capture() else "需要相机、机械臂、稳定位姿和可用板卡"
+            "" if self._can_capture() else "采集需要相机画面、有效的末端位姿和可用标定板"
         )
 
     def _can_capture(self) -> bool:
@@ -1487,6 +1585,7 @@ class CaptureDialog(QDialog):
             or not self._robot_connected
             or self._latest_frame is None
             or self._camera_info is None
+            or (self._camera_info.warning and self._current_backend() in ("realsense", "orbbec"))
             or self._latest_obs is None
         ):
             return False
@@ -1506,13 +1605,15 @@ class CaptureDialog(QDialog):
 
     def _update_hint(self) -> None:
         if self._current_backend() == "uvc" and not self._page_intrinsics_valid():
-            text = "UVC 相机需要先标定内参，请到“数据与板卡”页操作。"
+            text = "UVC 相机需要先标定内参，请到“标定准备”页操作。"
         elif not self._camera_connected:
-            text = "连接相机后可开始采集。"
+            text = "请先连接相机。"
+        elif self._camera_info and self._camera_info.warning and self._current_backend() in ("realsense", "orbbec"):
+            text = self._camera_info.warning
         elif not self._robot_connected:
-            text = "连接机械臂以读取当前 T_base_flange。"
+            text = "请连接机械臂以读取末端位姿。"
         elif self._latest_obs is None:
-            text = "画面中未检测到标定板，请调整板卡或相机。"
+            text = "请让整板正对相机、靠近并对焦，避开反光。"
         elif self._latest_obs.n_corners < self.min_corners:
             text = f"角点不足：需要 ≥ {self.min_corners} 个。"
         elif self._latest_obs.reproj_px > self.max_reproj_px:
@@ -1566,7 +1667,7 @@ class CaptureDialog(QDialog):
                 "退出采集？",
                 f"已采集 {self.session.count} 组，文件保存在：\n"
                 f"{self.session.folder}\n\n"
-                "退出后不会自动载入；之后仍可从“数据与板卡”页选择该文件夹。",
+                "退出后不会自动载入；之后仍可从“标定准备”页选择该文件夹。",
                 QMessageBox.Yes | QMessageBox.No,
                 QMessageBox.No,
             )
@@ -1583,8 +1684,6 @@ class CaptureDialog(QDialog):
             return
         self._cleaned = True
         self._pose_timer.stop()
-        try:
+        if self._robot_connected:
             self._disconnect_robot(silent=True)
-        except Exception:
-            pass
         self._stop_camera()

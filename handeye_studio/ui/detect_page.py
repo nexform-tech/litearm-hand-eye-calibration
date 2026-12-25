@@ -41,20 +41,20 @@ from .widgets import (
 )
 
 STATUS_STYLES = {
-    "通过": (theme.GREEN, theme.GREEN_WASH, "#245447"),
-    "误差超限": (theme.AMBER, theme.AMBER_WASH, "#5A4522"),
-    "角点不足": (theme.AMBER, theme.AMBER_WASH, "#5A4522"),
-    "已排除": (theme.MUTED, "#18222C", "#2A3947"),
-    "未检测": (theme.RED, theme.RED_WASH, "#5A2D33"),
+    "通过": (theme.GREEN, theme.GREEN_WASH, "#C6E9D3"),
+    "误差超限": (theme.AMBER, theme.AMBER_WASH, "#F2C86B"),
+    "角点不足": (theme.AMBER, theme.AMBER_WASH, "#F2C86B"),
+    "已排除": (theme.MUTED, "#F1F4F9", "#CBD5E1"),
+    "未检测": (theme.RED, theme.RED_WASH, "#F3C9CA"),
 }
 
 
 class StatusPillDelegate(QStyledItemDelegate):
     def paint(self, painter: QPainter, option, index) -> None:
         if option.state & QStyle.State_Selected:
-            painter.fillRect(option.rect, QColor("#143B37"))
+            painter.fillRect(option.rect, QColor("#EAF2FF"))
         else:
-            painter.fillRect(option.rect, QColor("#0B131C"))
+            painter.fillRect(option.rect, QColor("#FFFFFF"))
         text = str(index.data(Qt.DisplayRole) or "")
         fg, bg, border = STATUS_STYLES.get(text, STATUS_STYLES["未检测"])
         painter.save()
@@ -92,7 +92,7 @@ class DetectionPage(QWidget):
         outer.setSpacing(14)
 
         self.header = PageHeader(
-            "STEP 02 / DETECT",
+            "STEP 03 / DETECT",
             "图像检测",
             "检查每张图像的板卡位姿。低误差、角点充足的视角会参与求解；可手动排除异常视角，或调整筛选阈值。",
         )
@@ -105,7 +105,7 @@ class DetectionPage(QWidget):
         self.redetect_button.clicked.connect(self.redetectRequested.emit)
         self.header.add_action(self.redetect_button)
         self.solve_button = QPushButton("开始求解")
-        self.solve_button.setIcon(QIcon(glyph_pixmap("play", "#06201C", 16)))
+        self.solve_button.setIcon(QIcon(glyph_pixmap("play", "#FFFFFF", 16)))
         self.solve_button.setProperty("variant", "primary")
         self.solve_button.setCursor(Qt.PointingHandCursor)
         self.solve_button.clicked.connect(self.solveRequested.emit)
@@ -136,7 +136,7 @@ class DetectionPage(QWidget):
         layout.setContentsMargins(14, 9, 14, 9)
         layout.setSpacing(8)
         title = QLabel("检测概览")
-        title.setStyleSheet(f"color: {theme.MUTED}; font-size: 10px; font-weight: 600;")
+        title.setStyleSheet(f"color: {theme.MUTED}; font-size: 11px; font-weight: 600;")
         layout.addWidget(title)
         self.chip_valid = badge("通过 0", "good")
         self.chip_warn = badge("待处理 0", "warn")
@@ -154,13 +154,13 @@ class DetectionPage(QWidget):
 
         self.diversity_label = QLabel("姿态激励 —")
         self.diversity_label.setStyleSheet(
-            f"color: {theme.MUTED}; font-size: 10px;"
+            f"color: {theme.MUTED}; font-size: 11px;"
         )
         layout.addWidget(self.diversity_label)
         layout.addWidget(self._vline())
         layout.addWidget(self._threshold_label("最小角点"))
         self.min_corners = QSpinBox()
-        self.min_corners.setRange(4, 200)
+        self.min_corners.setRange(4, 24)
         self.min_corners.setValue(8)
         self.min_corners.setButtonSymbols(QAbstractSpinBox.NoButtons)
         self.min_corners.setFixedWidth(57)
@@ -298,7 +298,7 @@ class DetectionPage(QWidget):
         box.addWidget(label)
         value_label = QLabel(value)
         value_label.setStyleSheet(
-            f"color: {theme.TEXT_SOFT}; font-size: 10px; font-family: 'DejaVu Sans Mono';"
+            f"color: {theme.TEXT_SOFT}; font-size: 11px; font-family: 'DejaVu Sans Mono';"
         )
         box.addWidget(value_label)
         layout.addWidget(holder, 1 if stretch else 0)
@@ -310,6 +310,7 @@ class DetectionPage(QWidget):
         self._updating = True
         try:
             if state is not None:
+                self.min_corners.setMaximum(state.board.corner_count if state.board else 24)
                 if self.min_corners.value() != state.min_corners:
                     self.min_corners.blockSignals(True)
                     self.min_corners.setValue(state.min_corners)
@@ -404,7 +405,7 @@ class DetectionPage(QWidget):
                 chip.set_tone("neutral")
             self.diversity_label.setText("姿态激励 —")
             self.diversity_label.setStyleSheet(
-                f"color: {theme.MUTED}; font-size: 10px;"
+                f"color: {theme.MUTED}; font-size: 11px;"
             )
             return
         counts = state.counts()
@@ -434,17 +435,17 @@ class DetectionPage(QWidget):
                 f"姿态激励 {diversity.level} · 最大相对旋转 {diversity.max_deg:.1f}°"
             )
             self.diversity_label.setStyleSheet(
-                f"color: {color}; font-size: 10px; font-weight: 600;"
+                f"color: {color}; font-size: 11px; font-weight: 600;"
             )
         else:
             self.diversity_label.setText("姿态激励 —")
             self.diversity_label.setStyleSheet(
-                f"color: {theme.MUTED}; font-size: 10px;"
+                f"color: {theme.MUTED}; font-size: 11px;"
             )
 
     def _update_actions(self, state: AppState | None) -> None:
         has_data = state is not None and state.dataset is not None
-        self.redetect_button.setEnabled(bool(has_data and state.board is not None))
+        self.redetect_button.setEnabled(bool(has_data))
         can_solve = bool(state is not None and state.can_solve())
         self.solve_button.setEnabled(can_solve)
         n = len(state.included_indices) if state is not None else 0

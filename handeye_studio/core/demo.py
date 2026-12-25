@@ -25,14 +25,7 @@ from .geometry import (
     T_to_list,
 )
 
-DEMO_BOARD = BoardSpec(
-    board_type="charuco",
-    squares_x=7,
-    squares_y=5,
-    square_length_m=0.030,
-    marker_length_m=0.022,
-    dictionary="DICT_5X5_1000",
-)
+DEMO_BOARD = BoardSpec()
 DEMO_K = np.array(
     [[700.0, 0.0, 480.0], [0.0, 700.0, 360.0], [0.0, 0.0, 1.0]], dtype=float
 )

@@ -1,6 +1,5 @@
 PyQt5>=5.15
-opencv-contrib-python>=4.7
+opencv-contrib-python-headless==4.10.0.84  # headless avoids bundled Qt plugins clashing with PyQt5; 4.14+/5.x changed calibrateCamera numerics
 numpy>=1.24
 matplotlib>=3.6
 PyYAML>=6.0
-pyrealsense2>=2.54

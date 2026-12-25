@@ -300,6 +300,8 @@ def list_cameras_for_backend(backend: str) -> list[CameraDevice]:
         return list_cameras()
     if backend == "uvc":
         return list_uvc_cameras()
+    if backend == "orbbec":
+        return list_orbbec_cameras()
     return []
 
 
@@ -414,20 +416,136 @@ def _distortion_name(rs: Any, model: Any) -> str:
     return str(model)
 
 
-def _opencv_distortion(model: str, coeffs: list[float]) -> tuple[np.ndarray, str | None]:
-    """Mirror the mapping used by the existing D435i capture tools."""
-    zero = not coeffs or all(abs(v) < 1e-12 for v in coeffs)
-    if model == "brown_conrady":
-        dist = np.zeros(5)
-        dist[: min(5, len(coeffs))] = coeffs[:5]
-        return dist, None
-    if model == "none" or zero:
-        return np.zeros(5), None
-    return (
-        np.zeros(5),
-        f"RealSense 畸变模型 {model!r} 无法直接映射到 OpenCV 5 参数模型，"
-        "当前按零畸变处理；边缘精度要求高时请使用相机内参标定结果。",
+# Numerical agreement with SDK rays, not a physical accuracy guarantee.
+_MAX_FIT_ERROR_PX = 0.1
+_BROWN = {"brown_conrady", "brown_conrady_k6", "modified_brown_conrady", "inverse_brown_conrady"}
+_MODEL_ERRORS = (ValueError, RuntimeError, TypeError, AttributeError, cv2.error, np.linalg.LinAlgError)
+
+
+def _grid(intr, cx, cy):
+    if (intr.width < 2 or intr.height < 2 or intr.fx <= 0 or intr.fy <= 0
+            or not np.isfinite([intr.fx, intr.fy, cx, cy]).all()):
+        raise ValueError("相机分辨率或焦距无效")
+    K = np.array([[intr.fx, 0., cx], [0., intr.fy, cy], [0., 0., 1.]])
+    pixels = np.mgrid[0:intr.width-1:101j, 0:intr.height-1:77j].reshape(2, -1).T.copy()
+    return K, pixels
+
+
+def _fit_brown(K, rays, pixels, details):
+    """Fit on alternate samples, then check the entire grid including held-out points."""
+    if (rays.shape != (len(pixels), 3) or not np.isfinite(rays).all()
+            or np.any(rays[:, 2] <= 0) or not np.isfinite(pixels).all()):
+        raise ValueError("无效的投影坐标")
+
+    def project(dist):
+        return cv2.projectPoints(rays, np.zeros(3), np.zeros(3), K, dist)[0].reshape(-1, 2)
+
+    # With fixed rays and K, the five Brown terms are linear in k1,k2,p1,p2,k3.
+    base = project(np.zeros(5))
+    terms = np.stack([project(unit) - base for unit in np.eye(5)], axis=-1)
+    if not np.isfinite(terms).all():
+        raise ValueError("投影无效")
+    dist, _, rank, _ = np.linalg.lstsq(
+        terms[::2].reshape(-1, 5), (pixels - base)[::2].ravel(), rcond=None
     )
+    # Include the fitting pixels as well, so the four corners are checked.
+    error = np.linalg.norm(project(dist) - pixels, axis=1)
+    if rank != 5 or not np.isfinite(error).all() or error.max() > _MAX_FIT_ERROR_PX:
+        raise ValueError("转换未通过全画面像素误差检查")
+    details.update(status="已验证", max_px=float(error.max()))
+    return dist
+
+
+def _rays(K, pixels):
+    return np.column_stack(((pixels - K[:2, 2]) / K.diagonal()[:2], np.ones(len(pixels))))
+
+
+def _rs_distortion(rs: Any, intr: Any, details=None) -> tuple[np.ndarray, str | None]:
+    """Return OpenCV coefficients or a warning allowing calibration preview only."""
+    model = _distortion_name(rs, intr.model)
+    details = {} if details is None else details
+    details.update(original=model, status="直接使用")
+    try:
+        coeffs = np.asarray(intr.coeffs, dtype=float)
+        if coeffs.shape != (5,) or not np.isfinite(coeffs).all():
+            raise ValueError("畸变系数无效")
+        if model == "none":
+            details.update(status="无需校正")
+            return np.zeros(5), None
+        if model not in _BROWN:
+            raise ValueError("不支持此畸变模型")
+        if model == "brown_conrady" or not coeffs.any():
+            return coeffs, None
+        K, pixels = _grid(intr, intr.ppx, intr.ppy)
+        if model == "inverse_brown_conrady":
+            rays = np.asarray([rs.rs2_deproject_pixel_to_point(intr, uv, 1.)
+                               for uv in pixels.tolist()], dtype=float)
+        elif model == "modified_brown_conrady":
+            # RealSense only supports forward projection for this model.
+            rays = _rays(K, pixels)
+            pixels = np.asarray([rs.rs2_project_point_to_pixel(intr, pt)
+                                 for pt in rays.tolist()], dtype=float)
+        else:
+            raise ValueError("不支持此畸变模型")
+        return _fit_brown(K, rays, pixels, details), None
+    except _MODEL_ERRORS as exc:
+        details["status"] = "未通过"
+        return np.zeros(5), f"RealSense {model} 出厂内参不可用（{exc}）。请标定或加载匹配的内参。"
+
+
+def _ob_distortion(profile, intr, name, details):
+    """Use the selected color profile. A device-wide IR rectify flag is insufficient."""
+    try:
+        if (intr.width, intr.height) != (profile.get_width(), profile.get_height()):
+            raise ValueError("内参与彩色流分辨率不符")
+        K, pixels = _grid(intr, intr.cx, intr.cy)
+        if "gemini 305" in name.lower():
+            # Preserve the previously supported on-device rectified RGB stream.
+            details.update(original="Gemini 305", status="按已校正彩色流处理")
+            return np.zeros(5), None
+        d = profile.get_distortion()
+        model = str(getattr(d.model, "name", d.model)).split(".")[-1].lower()
+        details.update(original=model, status="直接使用")
+        if model == "none":
+            details.update(status="无需校正")
+            return np.zeros(5), None
+        if model not in _BROWN:
+            raise ValueError(f"不支持畸变模型 {model}")
+        coeffs = np.array([d.k1, d.k2, d.p1, d.p2, d.k3, d.k4, d.k5, d.k6], dtype=float)
+        if not np.isfinite(coeffs).all():
+            raise ValueError("畸变系数无效")
+        if model in ("brown_conrady", "brown_conrady_k6"):
+            dist = coeffs if model.endswith("_k6") or coeffs[5:].any() else coeffs[:5]
+            # Reject singular or non-invertible projections over the image.
+            uv = cv2.undistortPointsIter(pixels[:, None], K, dist, None, None,
+                                         (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 30, 1e-8))
+            rays = np.column_stack((uv.reshape(-1, 2), np.ones(len(uv))))
+            projected = cv2.projectPoints(rays, np.zeros(3), np.zeros(3), K, dist)[0]
+            err = np.linalg.norm(projected.reshape(-1, 2) - pixels, axis=1)
+            if not np.isfinite(err).all() or err.max() > _MAX_FIT_ERROR_PX:
+                raise ValueError("投影往返检查失败")
+            details.update(status="直接使用，往返检查通过", roundtrip_px=float(err.max()))
+            return dist, None
+        if coeffs[5:].any():
+            raise ValueError("非标准高阶系数组合")
+        rays = _rays(K, pixels)
+        if model == "inverse_brown_conrady":
+            # Inverse Brown maps distorted normalized image points to ideal rays.
+            undist = cv2.projectPoints(rays, np.zeros(3), np.zeros(3), np.eye(3), coeffs[:5])[0]
+            rays[:, :2] = undist.reshape(-1, 2)
+        else:
+            # Modified Brown applies tangential offsets after radial distortion.
+            x, y = rays[:, :2].T
+            r2 = x*x + y*y
+            f = 1 + r2*(d.k1 + r2*(d.k2 + r2*d.k3))
+            u, v = x*f, y*f
+            xy = np.column_stack((u + 2*d.p1*u*v + d.p2*(r2 + 2*u*u),
+                                  v + 2*d.p2*u*v + d.p1*(r2 + 2*v*v)))
+            pixels = xy * K.diagonal()[:2] + K[:2, 2]
+        return _fit_brown(K, rays, pixels, details), None
+    except _MODEL_ERRORS as exc:
+        details["status"] = "未通过"
+        return np.zeros(5), f"Orbbec 出厂内参不可用（{exc}）。请标定或加载匹配的内参。"
 
 
 @dataclass
@@ -501,7 +619,7 @@ class RealSenseCamera:
                 ],
                 dtype=float,
             )
-            dist, warning = _opencv_distortion(model, coeffs)
+            dist, warning = _rs_distortion(rs, intr)
             name = ""
             try:
                 dev = profile.get_device()
@@ -560,6 +678,255 @@ class RealSenseCamera:
             try:
                 pipeline.stop()
             except Exception:
+                pass
+
+
+# ---------------------------------------------------------------------------
+# Orbbec cameras (Orbbec Python SDK, e.g. Gemini 305)
+# ---------------------------------------------------------------------------
+
+_ob: Any = None
+_ob_error: str | None = None
+_ob_keepalive: list[Any] = []
+
+
+def _import_orbbec():
+    global _ob, _ob_error
+    if _ob is not None:
+        return _ob
+    try:
+        import pyorbbecsdk as ob  # type: ignore
+
+        _ob = ob
+        return ob
+    except Exception as exc:  # noqa: BLE001
+        _ob_error = str(exc)
+        raise HardwareUnavailable(
+            "未安装 pyorbbecsdk。请将 Orbbec Python SDK 安装到当前 Python 环境，"
+            "并确认已安装 udev 规则（99-obsensor-libusb.rules）。"
+        ) from exc
+
+
+def orbbec_available() -> bool:
+    try:
+        _import_orbbec()
+        return True
+    except HardwareUnavailable:
+        return False
+
+
+def _orbbec_color_resolutions(ob: Any, device: Any) -> list[tuple[int, int]]:
+    sizes: set[tuple[int, int]] = set()
+    try:
+        pipeline = ob.Pipeline(device)
+        profiles = pipeline.get_stream_profile_list(ob.OBSensorType.COLOR_SENSOR)
+        for index in range(profiles.get_count()):
+            profile = profiles.get_stream_profile_by_index(index)
+            width = int(profile.get_width())
+            height = int(profile.get_height())
+            if width and height:
+                sizes.add((width, height))
+    except Exception:  # noqa: BLE001
+        pass
+    return sorted(sizes, key=lambda wh: (wh[0] * wh[1], wh))
+
+
+def list_orbbec_cameras() -> list[CameraDevice]:
+    ob = _import_orbbec()
+    context = ob.Context()
+    devices = context.query_devices()
+    # pyorbbecsdk returns thin wrappers around SDK objects; keep the owner
+    # objects alive while they are in use or accessors fail with NULL ptr.
+    _ob_keepalive[:] = [context, devices]
+    out: list[CameraDevice] = []
+    for index in range(devices.get_count()):
+        try:
+            device = devices.get_device_by_index(index)
+            info = device.get_device_info()
+            serial = str(info.get_serial_number() or info.get_uid() or "").strip()
+            if not serial:
+                continue
+            resolutions = _orbbec_color_resolutions(ob, device)
+            out.append(
+                CameraDevice(
+                    serial=serial,
+                    name=str(info.get_name() or "Orbbec"),
+                    firmware=str(info.get_firmware_version() or ""),
+                    usb=str(info.get_connection_type() or ""),
+                    backend="orbbec",
+                    formats=["RGB"],
+                    resolutions=resolutions or [(640, 480), (848, 530), (1280, 720)],
+                    preferred_format="RGB",
+                )
+            )
+        except Exception:  # noqa: BLE001
+            continue
+    return out
+
+
+class OrbbecCamera:
+    """Color stream wrapper around an Orbbec camera (pyorbbecsdk).
+
+    The Gemini 305 colour stream is already undistorted on-device, so the
+    OpenCV distortion coefficients are zero; the SDK-reported RGB distortion
+    must not be applied on top of it.
+    """
+
+    def __init__(self) -> None:
+        self._pipeline: Any = None
+        self._profile: Any = None
+        self._ob_refs: tuple[Any, ...] = ()
+        self.intrinsics: CameraIntrinsics | None = None
+
+    @staticmethod
+    def _pick_profile(
+        ob: Any, profiles: Any, width: int, height: int, fps: int
+    ) -> Any:
+        best: tuple[Any, Any] | None = None
+        for index in range(profiles.get_count()):
+            profile = profiles.get_stream_profile_by_index(index)
+            pw = int(profile.get_width())
+            ph = int(profile.get_height())
+            if pw > width or ph > height:
+                continue
+            fmt_rank = 0 if profile.get_format() == ob.OBFormat.RGB else 1
+            pfps = int(profile.get_fps())
+            fps_rank = pfps if pfps <= fps else -pfps
+            key = (pw * ph, -fmt_rank, fps_rank)
+            if best is None or key > best[0]:
+                best = (key, profile)
+        if best is None:
+            return profiles.get_default_video_stream_profile()
+        return best[1]
+
+    def start(
+        self, serial: str, width: int, height: int, fps: int
+    ) -> CameraIntrinsics:
+        ob = _import_orbbec()
+        self.stop()
+        context = ob.Context()
+        devices = context.query_devices()
+        if not devices.get_count():
+            raise RuntimeError("未发现 Orbbec 相机")
+        device = None
+        for index in range(devices.get_count()):
+            candidate = devices.get_device_by_index(index)
+            try:
+                info = candidate.get_device_info()
+                keys = {
+                    str(info.get_serial_number() or ""),
+                    str(info.get_uid() or ""),
+                }
+            except Exception:  # noqa: BLE001
+                keys = set()
+            if not serial or serial in keys:
+                device = candidate
+                break
+        if device is None:
+            raise RuntimeError("所选 Orbbec 相机不可用，请关闭其他相机程序后刷新设备。")
+        self._ob_refs = (context, devices, device)
+        pipeline = ob.Pipeline(device)
+        try:
+            profiles = pipeline.get_stream_profile_list(ob.OBSensorType.COLOR_SENSOR)
+            profile = self._pick_profile(
+                ob, profiles, int(width), int(height), int(fps)
+            )
+            config = ob.Config()
+            config.enable_stream(profile)
+            pipeline.start(config)
+            intr = profile.get_intrinsic()
+            K = np.array(
+                [
+                    [float(intr.fx), 0.0, float(intr.cx)],
+                    [0.0, float(intr.fy), float(intr.cy)],
+                    [0.0, 0.0, 1.0],
+                ],
+                dtype=float,
+            )
+            frames = pipeline.wait_for_frames(5000)
+            color = None if frames is None else frames.get_color_frame()
+            if color is None:
+                raise RuntimeError("相机已启动但未收到彩色帧")
+            name = "Orbbec"
+            device_serial = str(serial or "")
+            try:
+                info = device.get_device_info()
+                name = str(info.get_name() or "Orbbec")
+                device_serial = device_serial or str(
+                    info.get_serial_number() or info.get_uid() or ""
+                )
+            except Exception:  # noqa: BLE001
+                pass
+            details = {}
+            dist, warning = _ob_distortion(profile, intr, name, details)
+            info = CameraIntrinsics(
+                serial=device_serial,
+                name=name,
+                width=int(profile.get_width()),
+                height=int(profile.get_height()),
+                fps=int(profile.get_fps()),
+                fx=float(intr.fx),
+                fy=float(intr.fy),
+                cx=float(intr.cx),
+                cy=float(intr.cy),
+                model=details.get("original", "orbbec"),
+                coeffs=dist.tolist(),
+                K=K,
+                dist=dist,
+                warning=warning,
+            )
+            self._pipeline = pipeline
+            self._profile = profile
+            self.intrinsics = info
+            return info
+        except Exception:
+            try:
+                pipeline.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            self._pipeline = None
+            self._profile = None
+            self._ob_refs = ()
+            self.intrinsics = None
+            raise
+
+    def read(self, timeout_ms: int = 1000) -> np.ndarray | None:
+        if self._pipeline is None:
+            raise RuntimeError("相机尚未连接")
+        ob = _import_orbbec()
+        frames = self._pipeline.wait_for_frames(int(timeout_ms))
+        if frames is None:
+            return None
+        color = frames.get_color_frame()
+        if color is None:
+            return None
+        width = int(color.get_width())
+        height = int(color.get_height())
+        data = np.frombuffer(color.get_data(), dtype=np.uint8)
+        fmt = color.get_format()
+        if fmt == ob.OBFormat.RGB:
+            if data.size < width * height * 3:
+                return None
+            rgb = data[: width * height * 3].reshape(height, width, 3)
+            return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        if fmt == ob.OBFormat.BGR:
+            if data.size < width * height * 3:
+                return None
+            return data[: width * height * 3].reshape(height, width, 3).copy()
+        if fmt == ob.OBFormat.MJPG:
+            return cv2.imdecode(data, cv2.IMREAD_COLOR)
+        return None
+
+    def stop(self) -> None:
+        pipeline = self._pipeline
+        self._pipeline = None
+        self._profile = None
+        self._ob_refs = ()
+        self.intrinsics = None
+        if pipeline is not None:
+            try:
+                pipeline.stop()
+            except Exception:  # noqa: BLE001
                 pass
 
 

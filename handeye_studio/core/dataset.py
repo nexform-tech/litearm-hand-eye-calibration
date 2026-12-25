@@ -25,7 +25,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from .boards import BoardSpec
+from .boards import BoardSpec, detect_board_points
 from .geometry import (
     make_T,
     orthonormalize,
@@ -89,6 +89,7 @@ class Dataset:
     height: int = 0
     warnings: list[str] = field(default_factory=list)
     raw_meta: dict[str, Any] = field(default_factory=dict)
+    camera_meta: dict[str, Any] = field(default_factory=dict)
 
     @property
     def has_intrinsics(self) -> bool:
@@ -383,12 +384,14 @@ def parse_intrinsics(
                 dist_value = coeffs
         if dist_value is not None:
             break
+    if dist_value is None:
+        return None, None, 0, 0
     try:
         dist = np.asarray(dist_value, dtype=float).reshape(-1)
     except (TypeError, ValueError):
-        dist = np.zeros(5, dtype=float)
+        return None, None, 0, 0
     if dist.size == 0:
-        dist = np.zeros(5, dtype=float)
+        return None, None, 0, 0
 
     width, height = 0, 0
     for source in sources:
@@ -396,19 +399,6 @@ def parse_intrinsics(
         if width and height:
             break
     return K, dist, width, height
-
-
-def _parse_board(doc: Any) -> BoardSpec | None:
-    if not isinstance(doc, dict):
-        return None
-    if isinstance(doc.get("board"), dict):
-        doc = doc["board"]
-    try:
-        spec = BoardSpec.from_dict(doc)
-        spec.validate()
-        return spec
-    except Exception:
-        return None
 
 
 def _expand_entries(doc: dict[str, Any]) -> list[Any]:
@@ -430,6 +420,7 @@ def load_dataset(path: str | Path, fallback_mode: str | None = None) -> Dataset:
     height = 0
     entries: list[Any] = []
     raw_meta: dict[str, Any] = {}
+    camera_meta = {}
 
     if manifest.suffix.lower() in {".csv", ".tsv"}:
         entries, header_warnings = _load_csv_entries(manifest)
@@ -445,23 +436,21 @@ def load_dataset(path: str | Path, fallback_mode: str | None = None) -> Dataset:
                 if k not in ("captures", "poses", "samples", "frames", "board", "camera")
             }
             mode = normalize_mode(doc.get("mode", doc.get("mount")))
-            board_value = doc.get("board")
-            board = _parse_board(board_value)
-            if board is None and any(
-                k in doc for k in ("squares_x", "markers_x", "layout")
-            ):
-                board = _parse_board(doc)
-            if board_value is not None and board is None:
-                warnings.append("清单中的标定板配置无法解析，请手动核对板卡参数")
-            intr_doc = doc
-            if isinstance(doc.get("camera"), dict):
-                intr_doc = doc
-            K, dist, width, height = parse_intrinsics(intr_doc)
-            if K is None and (
-                isinstance(doc.get("camera"), dict)
-                or isinstance(doc.get("intrinsics"), dict)
-            ):
-                warnings.append("清单中的相机内参无法解析，请手动填写")
+            board_meta = doc.get("board")
+            if board_meta is None and any(k in doc for k in (
+                "squares_x", "squares_y", "markers_x", "layout", "board_type",
+                "dictionary", "square_length_m", "square_size_mm", "marker_length_m",
+                "marker_size_mm", "legacy_pattern",
+            )):
+                board_meta = doc
+            if board_meta is not None:
+                validated = BoardSpec.from_dict(board_meta)
+                if "squares_x" in board_meta:
+                    board = validated
+            camera = doc.get("camera")
+            if isinstance(camera, dict):
+                camera_meta = {k: camera.get(k) for k in ("name", "serial", "backend", "path", "device")}
+            K, dist, width, height = parse_intrinsics(doc)
             entries = _expand_entries(doc)
         else:
             raise DatasetError("JSON 清单顶层必须是对象或数组")
@@ -516,13 +505,17 @@ def load_dataset(path: str | Path, fallback_mode: str | None = None) -> Dataset:
     # Image size is a useful fallback for previews / intrinsics sanity checks.
     image = cv2.imread(str(samples[0].image_path))
     if image is not None:
+        if board is None:
+            corr = detect_board_points(image)
+            if corr is not None:
+                board = corr.board
         h, w = image.shape[:2]
         if width and height and (width, height) != (w, h):
             warnings.append(
                 f"内参分辨率 {width}×{height} 与第一张图 {w}×{h} 不一致"
             )
-        if not width or not height:
-            width, height = w, h
+            K = dist = None
+        width, height = w, h
     elif image is None:
         warnings.append(f"无法读取图像 {samples[0].image_name}")
 
@@ -545,6 +538,7 @@ def load_dataset(path: str | Path, fallback_mode: str | None = None) -> Dataset:
         height=height,
         warnings=warnings,
         raw_meta=raw_meta,
+        camera_meta=camera_meta,
     )
 
 

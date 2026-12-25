@@ -48,8 +48,9 @@ class AppState:
         self.selected_method = None
         self.selected_sample = 0
         self.detections_done = False
-        if dataset.board is not None:
-            self.board = dataset.board
+        self.board = dataset.board
+        if self.board is not None:
+            self.min_corners = min(self.min_corners, self.board.corner_count)
         if dataset.has_intrinsics:
             self.K = dataset.K
             self.dist = dataset.dist

@@ -11,6 +11,7 @@ from PyQt5.QtCore import QThread, pyqtSignal
 from ..core.hardware import (
     CameraDevice,
     CameraIntrinsics,
+    OrbbecCamera,
     RealSenseCamera,
     UvcCamera,
 )
@@ -72,8 +73,10 @@ class CameraWorker(QThread):
 
     def run(self) -> None:
         try:
-            if self.backend == "realsense":
-                camera = RealSenseCamera()
+            if self.backend in ("realsense", "orbbec"):
+                camera = (
+                    RealSenseCamera() if self.backend == "realsense" else OrbbecCamera()
+                )
                 serial = (
                     self.device.serial
                     if isinstance(self.device, CameraDevice)

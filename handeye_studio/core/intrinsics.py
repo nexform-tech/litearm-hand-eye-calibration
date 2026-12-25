@@ -190,7 +190,7 @@ def camera_identity_matches(
 ) -> bool:
     """Whether intrinsics metadata belongs to the given camera/device.
 
-    ``identifier`` is the RealSense serial or the UVC ``/dev/video*`` path.
+    ``identifier`` is the RealSense / Orbbec serial or the UVC ``/dev/video*`` path.
     An empty identity never matches: callers must not treat an unlabelled
     calibration as belonging to whatever device happens to be selected.
     """
@@ -348,3 +348,49 @@ def list_saved_intrinsics(directory: str | Path) -> list[SavedIntrinsics]:
             continue
     records.sort(key=lambda record: (record.created_at, record.path.name), reverse=True)
     return records
+
+
+def validate_model(K, dist, width, height):
+    if width <= 0 or height <= 0:
+        raise ValueError("内参文件缺少图像分辨率，请提供 width 和 height。")
+    if (K.shape != (3, 3) or not np.isfinite(K).all()
+            or K[0, 0] <= 0 or K[1, 1] <= 0
+            or not np.allclose(K[2], [0, 0, 1])
+            or not np.allclose([K[0, 1], K[1, 0]], 0)):
+        raise ValueError("相机矩阵无效，请检查焦距和矩阵格式。")
+    if dist.size not in (4, 5, 8, 12, 14) or not np.isfinite(dist).all():
+        raise ValueError("畸变系数无效，请检查文件。")
+
+
+def uvc_identity(path):
+    """Use a persistent V4L2 link when udev provides one."""
+    if not path:
+        return ""
+    node = Path(path)
+    for link in Path("/dev/v4l/by-id").glob("*"):
+        if link.resolve() == node:
+            return link.name
+    return ""
+
+
+def match_saved(records, backend, identifier, size, *, live_name=None):
+    """Newest valid calibration for this exact camera and image size."""
+    live_uvc = backend == "uvc" and live_name is not None
+    persistent = uvc_identity(identifier) if live_uvc else ""
+    for record in records:
+        if (record.width, record.height) != size:
+            continue
+        matches = camera_identity_matches(record.camera_meta(), backend, identifier)
+        if live_uvc:
+            camera = record.payload.get("camera") or {}
+            if camera.get("uvc_id"):
+                matches = record.backend == backend and persistent == camera["uvc_id"]
+            elif record.camera_name and record.camera_name != live_name:
+                matches = False
+        if matches:
+            try:
+                validate_model(record.K, record.dist, *size)
+            except ValueError:
+                continue
+            return record
+    return None

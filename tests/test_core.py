@@ -180,29 +180,17 @@ def test_csv_loader_units_and_export(tmp_path: Path) -> None:
     assert json.load(open(out_json, encoding="utf-8"))["schema"] == 1
 
 
-@pytest.mark.parametrize(
-    "spec",
-    [
-        BoardSpec(
-            board_type="charuco",
-            squares_x=6,
-            squares_y=6,
-            square_length_m=0.03,
-            marker_length_m=0.0225,
-            dictionary="DICT_4X4_50",
-            legacy_pattern=True,
-        ),
-        BoardSpec(
-            board_type="aruco_grid",
-            markers_x=3,
-            markers_y=5,
-            marker_length_m=0.04,
-            marker_separation_m=0.01,
-            dictionary="DICT_4X4_50",
-        ),
-    ],
-)
-def test_board_generation_and_detection(spec) -> None:
+@pytest.mark.parametrize("bad", [
+    {"dictionary": "unknown"}, {"board_type": "other"}, {"square_size_mm": 29},
+    {"legacy_pattern": True}, {"squares_y": 6}, {"layout": [[0]]},
+])
+def test_reject_other_boards(bad):
+    with pytest.raises(ValueError, match="不兼容"):
+        BoardSpec.from_dict(bad)
+
+
+def test_board_generation_and_detection() -> None:
+    spec = BoardSpec.from_dict(BoardSpec().to_dict())
     K = np.array([[900.0, 0.0, 480.0], [0.0, 900.0, 360.0], [0.0, 0.0, 1.0]])
     dist = np.zeros(5)
     image = render_board_image(spec, dpi=220, margin_mm=10, max_size_px=500)
@@ -431,13 +419,179 @@ def test_saved_intrinsics_rejects_name_only_file(tmp_path: Path) -> None:
 
 
 def test_camera_identity_matching() -> None:
-    meta = {"path": "406122071187", "backend": "realsense"}
-    assert camera_identity_matches(meta, "realsense", "406122071187")
-    assert not camera_identity_matches(meta, "realsense", "352122273814")
-    assert not camera_identity_matches(meta, "uvc", "406122071187")
-    assert not camera_identity_matches({}, "realsense", "406122071187")
-    assert not camera_identity_matches(None, "realsense", "406122071187")
+    meta = {"path": "TEST-CAMERA-01", "backend": "realsense"}
+    assert camera_identity_matches(meta, "realsense", "TEST-CAMERA-01")
+    assert not camera_identity_matches(meta, "realsense", "TEST-CAMERA-02")
+    assert not camera_identity_matches(meta, "uvc", "TEST-CAMERA-01")
+    assert not camera_identity_matches({}, "realsense", "TEST-CAMERA-01")
+    assert not camera_identity_matches(None, "realsense", "TEST-CAMERA-01")
     # A UVC path identity behaves the same way.
     uvc = {"path": "/dev/video8", "backend": "uvc"}
     assert camera_identity_matches(uvc, "uvc", "/dev/video8")
     assert not camera_identity_matches(uvc, "uvc", "/dev/video0")
+
+
+@pytest.fixture
+def pdf_board(tmp_path, monkeypatch):
+    """Exercise the shipped PDF instead of OpenCV's synthetic board generator."""
+    import shutil
+    import subprocess
+    from handeye_studio.core import demo
+
+    renderer = shutil.which("pdftoppm")
+    if not renderer:
+        pytest.skip("PDF integration tests require pdftoppm")
+    subprocess.run([renderer, "-r", "254", "-singlefile", "-png",
+                    str(ROOT / "docs/ChArUco_A4_7x5.pdf"), str(tmp_path / "page")],
+                   check=True)
+    page = cv2.imread(str(tmp_path / "page.png"))
+    # 10 px/mm. Exclude header and footer, keep a 10 mm white margin.
+    crop = page[200:1900, 335:2635]
+    assert cv2.boundingRect((crop[:, :, 0] < 128).astype(np.uint8)) == (100, 100, 2100, 1500)
+    corr = detect_board_points(page, BoardSpec())
+    assert corr is not None and corr.n_corners == 24
+
+    def render(spec, *, dpi, margin_mm):
+        assert margin_mm == 10
+        return cv2.resize(crop, None, fx=dpi / 254, fy=dpi / 254)
+
+    monkeypatch.setattr(demo, "render_board_image", render)
+
+
+@pytest.mark.parametrize("mode", [MODE_EYE_IN_HAND, MODE_EYE_TO_HAND])
+def test_pdf_handeye(tmp_path, pdf_board, mode):
+    test_demo_end_to_end(tmp_path, mode)
+
+
+def test_pdf_intrinsics(tmp_path, pdf_board):
+    test_camera_intrinsic_calibration(tmp_path)
+
+
+def test_reject_wrong_board_on_load(tmp_path):
+    (tmp_path / "capture.json").write_text(json.dumps({"board": {"marker_size_mm": 20}}))
+    with pytest.raises(ValueError, match="不兼容"):
+        load_dataset(tmp_path)
+
+
+@pytest.mark.parametrize("width, count", [(5, 16), (7, 24)])
+def test_auto_layout(width, count):
+    spec = BoardSpec(width)
+    image = render_board_image(spec, max_size_px=640)
+    corr = detect_board_points(image)
+    assert corr.board == spec and corr.n_corners == count
+    assert detect_board_points(image, BoardSpec(12-width)) is None
+    assert BoardSpec.from_dict(spec.to_dict()) == spec
+    partial = image[:, :int(image.shape[1] * .78)]
+    assert detect_board_points(partial).board == spec
+
+
+@pytest.mark.parametrize("mode", [MODE_EYE_IN_HAND, MODE_EYE_TO_HAND])
+def test_import_5x5_and_solve(tmp_path, mode, monkeypatch):
+    from handeye_studio.core import demo
+    assert demo.DEMO_BOARD == BoardSpec(7)
+    monkeypatch.setattr(demo, "DEMO_BOARD", BoardSpec(5))
+    folder = generate_demo_dataset(tmp_path / mode, mode, poses=10, seed=31)
+    dataset = load_dataset(folder)
+    assert dataset.board == BoardSpec(5)
+    manifest = folder / "capture.json"
+    doc = json.loads(manifest.read_text())
+    del doc["board"]
+    manifest.write_text(json.dumps(doc))
+    dataset = load_dataset(folder)
+    assert dataset.board == BoardSpec(5)
+    poses, observations = [], []
+    for sample in dataset.samples:
+        obs = detect_board(cv2.imread(str(sample.image_path)), None, dataset.K, dataset.dist)
+        assert obs.board == dataset.board and obs.n_corners <= 16
+        poses.append(sample.T_base_flange)
+        observations.append(obs.T_cam_board)
+    assert solve_all(poses, observations, mode).best.median_mm < 2.5
+
+
+@pytest.mark.parametrize("length", [0.022, 0.0225])
+def test_legacy_inner_corners(length):
+    spec = BoardSpec.from_dict(dict(squares_x=6, squares_y=6, dictionary="DICT_4X4_50",
+                                    legacy_pattern=True, marker_length_m=length))
+    assert spec.corner_count == 25 and spec.marker_length_m == length
+    assert BoardSpec.from_dict(spec.to_dict()) == spec
+    image = render_board_image(spec, max_size_px=650)
+    assert detect_board_points(image).n_corners == 25
+    assert detect_board_points(image, spec).board == spec
+    assert detect_board_points(image, BoardSpec(5)) is None
+
+
+def test_rs_inverse_factory_fit():
+    rs = pytest.importorskip("pyrealsense2")
+    from handeye_studio.core.hardware import _rs_distortion
+    i = rs.intrinsics()
+    i.width, i.height = 1280, 720
+    i.fx, i.fy, i.ppx, i.ppy = 657., 655., 629., 361.
+    i.model = rs.distortion.inverse_brown_conrady
+    i.coeffs = [-0.05, 0.06, -0.00035, -0.00013, -0.021]
+    dist, warning = _rs_distortion(rs, i)
+    assert warning is None and np.linalg.norm(dist) > 0
+    uv = np.random.default_rng(7).uniform([0, 0], [1279, 719], size=(500, 2))
+    rays = np.array([rs.rs2_deproject_pixel_to_point(i, pt, 1.) for pt in uv.tolist()])
+    K = np.array([[i.fx, 0., i.ppx], [0., i.fy, i.ppy], [0., 0., 1.]])
+    projected = cv2.projectPoints(rays, np.zeros(3), np.zeros(3), K, dist)[0]
+    assert np.linalg.norm(projected.reshape(-1, 2) - uv, axis=1).max() < .01
+
+
+def test_rs_reject_bad_fit_and_keep_standard():
+    from types import SimpleNamespace
+    from handeye_studio.core.hardware import _rs_distortion
+    rs = SimpleNamespace(distortion=SimpleNamespace(),
+                         rs2_deproject_pixel_to_point=lambda i, pt, z: [0., 0., 1.])
+    i = SimpleNamespace(width=640, height=480, fx=440., fy=440., ppx=320., ppy=240.,
+                        model="inverse_brown_conrady", coeffs=[.1, .1, 0., 0., 0.])
+    assert _rs_distortion(rs, i)[1]
+    i.model = "brown_conrady"
+    dist, warning = _rs_distortion(rs, i)
+    assert warning is None and np.allclose(dist, i.coeffs)
+    i.model = "ftheta"
+    assert _rs_distortion(rs, i)[1]
+
+
+def test_modified_brown_realsense_projection():
+    rs = pytest.importorskip("pyrealsense2")
+    from handeye_studio.core.hardware import _rs_distortion
+    intr = rs.intrinsics()
+    intr.width, intr.height = 1280, 720
+    intr.fx, intr.fy, intr.ppx, intr.ppy = 800., 802., 641., 355.
+    intr.model = rs.distortion.modified_brown_conrady
+    intr.coeffs = [-.06, .02, .0002, -.0001, -.004]
+    details = {}
+    dist, warning = _rs_distortion(rs, intr, details)
+    assert warning is None and details['max_px'] < .1
+    rays = np.array([[.52, .25, 1.], [-.63, .36, 1.], [.31, -.23, 1.]])
+    ref = [rs.rs2_project_point_to_pixel(intr, pt) for pt in rays.tolist()]
+    K = np.array([[800., 0, 641], [0, 802., 355], [0, 0, 1.]])
+    projected = cv2.projectPoints(rays, np.zeros(3), np.zeros(3), K, dist)[0]
+    assert np.linalg.norm(projected.reshape(-1, 2) - ref, axis=1).max() < .1
+    intr.model = rs.distortion.kannala_brandt4
+    intr.coeffs = [0.] * 5
+    assert _rs_distortion(rs, intr)[1]
+
+
+@pytest.mark.parametrize("model,n", [("BROWN_CONRADY", 5), ("BROWN_CONRADY_K6", 8),
+                                     ("MODIFIED_BROWN_CONRADY", 5), ("INVERSE_BROWN_CONRADY", 5)])
+def test_ob_models(model, n):
+    from types import SimpleNamespace
+    from handeye_studio.core.hardware import _ob_distortion
+    i = SimpleNamespace(width=640, height=480, fx=520., fy=525., cx=321., cy=241.)
+    d = SimpleNamespace(model=model, k1=-.018, k2=.005, k3=.0001, k4=.01 if n == 8 else 0.,
+                        k5=0., k6=0., p1=.0001, p2=-.0003)
+    p = SimpleNamespace(get_width=lambda:640, get_height=lambda:480, get_distortion=lambda:d)
+    details = {}
+    dist, warning = _ob_distortion(p, i, "Orbbec", details)
+    assert not warning and dist.size == n and np.any(dist)
+    if model.startswith("BROWN"):
+        assert np.allclose(dist, [d.k1,d.k2,d.p1,d.p2,d.k3,d.k4,d.k5,d.k6][:n])
+        assert details["roundtrip_px"] < .1
+    else:
+        assert details["max_px"] < .1
+    assert not _ob_distortion(p, i, "Orbbec Gemini 305", {})[0].any()
+    d.model = "KANNALA_BRANDT4"
+    assert _ob_distortion(p, i, "Orbbec", {})[1]
+    d.model = "NONE"
+    assert not _ob_distortion(p, i, "Orbbec", {})[0].any()

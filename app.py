@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import math
+import os
 import sys
 import traceback
 from pathlib import Path
@@ -29,10 +31,10 @@ def make_app_icon(size: int = 128) -> QIcon:
     p.setRenderHint(QPainter.Antialiasing)
     rect = pix.rect().adjusted(4, 4, -4, -4)
     grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
-    grad.setColorAt(0, QColor("#173A36"))
-    grad.setColorAt(1, QColor("#0A141A"))
+    grad.setColorAt(0, QColor("#FFFFFF"))
+    grad.setColorAt(1, QColor("#EAF2FF"))
     p.setBrush(grad)
-    p.setPen(QPen(QColor("#2C615A"), 2))
+    p.setPen(QPen(QColor("#CDDCFA"), 2))
     p.drawRoundedRect(rect, 28, 28)
     p.setPen(QPen(QColor(theme.ACCENT), 6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     inset = size * 0.23
@@ -45,7 +47,7 @@ def make_app_icon(size: int = 128) -> QIcon:
     ):
         p.drawLine(int(x), int(y + dy * length), int(x), int(y))
         p.drawLine(int(x), int(y), int(x + dx * length), int(y))
-    p.setBrush(QColor("#0A1C1E"))
+    p.setBrush(QColor("#FFFFFF"))
     p.setPen(QPen(QColor(theme.ACCENT), 3))
     p.drawEllipse(pix.rect().center(), int(size * 0.17), int(size * 0.17))
     p.setBrush(QColor(theme.ACCENT))
@@ -53,6 +55,49 @@ def make_app_icon(size: int = 128) -> QIcon:
     p.drawEllipse(pix.rect().center(), int(size * 0.055), int(size * 0.055))
     p.end()
     return QIcon(pix)
+
+
+# Logical layout size the UI is designed for (window 1420x900) plus room for
+# the desktop panel, window title bar and a small margin.
+DESIGN_SCREEN_WIDTH = 1500.0
+DESIGN_SCREEN_HEIGHT = 1010.0
+
+
+def create_application() -> QApplication:
+    """Create the QApplication, re-exec'ing with a scale that fits the screen.
+
+    HiDPI desktops can leave very few *logical* pixels (e.g. a 2560x1600 panel
+    at 200% is 1280x800 logical), which clips the fixed 1420x900 layout.  The
+    physical resolution is measured once and, when the desktop scale leaves
+    too little room, Qt is restarted with QT_SCREEN_SCALE_FACTORS set so the
+    whole interface fits.  A scale explicitly chosen by the user always wins.
+    """
+    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
+    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
+    if (
+        os.environ.get("QT_SCALE_FACTOR")
+        or os.environ.get("QT_SCREEN_SCALE_FACTORS")
+        or os.environ.get("HANDEYE_SCALE_CHECKED")
+    ):
+        return QApplication(sys.argv[:1])
+
+    probe = QApplication(sys.argv[:1])
+    screen = probe.primaryScreen()
+    if screen is not None:
+        geometry = screen.geometry()
+        dpr = float(screen.devicePixelRatio() or 1.0)
+        factor = min(
+            geometry.width() * dpr / DESIGN_SCREEN_WIDTH,
+            geometry.height() * dpr / DESIGN_SCREEN_HEIGHT,
+            dpr,
+        )
+        factor = math.floor(factor * 20.0) / 20.0  # 0.05 steps
+        if 1.0 <= factor < dpr - 1e-3:
+            env = dict(os.environ)
+            env["QT_SCREEN_SCALE_FACTORS"] = f"{factor:.2f}"
+            env["HANDEYE_SCALE_CHECKED"] = "1"
+            os.execve(sys.executable, [sys.executable, *sys.argv], env)
+    return probe
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -88,9 +133,7 @@ def install_exception_hook(app: QApplication) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
-    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
-    app = QApplication(sys.argv[:1])
+    app = create_application()
     app.setApplicationName("HandEye Studio")
     app.setApplicationDisplayName("手眼标定工作台")
     app.setOrganizationName("HandEye Studio")
