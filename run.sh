@@ -34,4 +34,4 @@ if ! "$PYTHON_BIN" -c "import litearm" >/dev/null 2>&1; then
     echo "提示：当前 Python 找不到 litearm SDK，现场机械臂连接不可用。" >&2
 fi
 
-exec env PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON_BIN" -m handeye_studio.app "$@"
+exec "$PYTHON_BIN" -m handeye_studio.app "$@"

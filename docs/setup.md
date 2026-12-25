@@ -69,7 +69,7 @@ Run the test suite:
 ./run_tests.sh
 ```
 
-Expected result: all tests pass (`49 passed` with the full development
+Expected result: all tests pass (49 tests in the full development
 environment; optional RealSense and PDF checks skip when their tools are
 absent).
 

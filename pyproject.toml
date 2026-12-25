@@ -28,8 +28,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# PyQt5 desktop workbench.
-app = ["PyQt5>=5.15", "matplotlib>=3.6"]
+# PyQt5 desktop workbench. 5.15.12 aborts at QApplication startup under the
+# offscreen platform with the bundled Qt 5.15.19 runtime on Ubuntu 22.04.
+app = ["PyQt5>=5.15,<5.15.12", "matplotlib>=3.6"]
 # Vendor camera and arm SDKs. pyorbbecsdk2 is installed separately with
 # --no-deps by install.sh because its dependencies pull a conflicting cv2 wheel.
 hardware = ["litearm-python>=1.7.2,<3", "pyrealsense2>=2.54,<3"]

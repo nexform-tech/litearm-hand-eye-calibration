@@ -55,7 +55,7 @@ pip install -e ".[app,dev]"
 ./run_tests.sh
 ```
 
-预期结果：全部测试通过（完整开发环境中为 `49 passed`；缺少可选工具时跳过 RealSense 和 PDF 检查）。
+预期结果：全部测试通过（完整开发环境共 49 项；缺少可选工具时跳过 RealSense 和 PDF 检查）。
 
 ## 4. 运行工作台
 

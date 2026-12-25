@@ -76,7 +76,7 @@ else
 fi
 
 echo "检查环境 $py"
-PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}" QT_QPA_PLATFORM=offscreen "$py" - "$hardware" "$dev" <<'PY'
+QT_QPA_PLATFORM=offscreen "$py" - "$hardware" "$dev" <<'PY'
 import sys
 from importlib import import_module
 from importlib.metadata import version
@@ -101,6 +101,14 @@ points = detect_board_points(render_board_image(spec, max_size_px=600), spec)
 if points is None or points.n_corners != 24 or not hasattr(cv2, "calibrateHandEye"):
     sys.exit("OpenCV 标定接口或角点检测异常")
 print("通过：Qt、OpenCV", cv2.__version__, "ChArUco 24/24")
+console = Path(sys.executable).parent / "handeye-studio"
+if not console.exists():
+    console = Path(shutil.which("handeye-studio") or "")
+if not console.is_file() or subprocess.run(
+    [str(console), "--help"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+).returncode:
+    sys.exit("handeye-studio 入口不可用")
+print("通过：handeye-studio 入口")
 checks = []
 if int(sys.argv[1]):
     checks += [("pyrealsense2", "pyrealsense2", ("context", "pipeline")),
