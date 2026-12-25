@@ -1,169 +1,248 @@
-# 手眼标定工作台 · HandEye Studio
+English | [简体中文](README.zh-CN.md)
 
-在解压目录运行 `bash start.sh`，首次自动配置并启动。详见 [安装指南](requement.md) 和 [维护说明](agent.md)。
+HandEye Studio is a desktop workbench for hand-eye calibration with LiteArm arms
+and RealSense, Orbbec, or UVC cameras. It covers eye-in-hand and eye-to-hand
+calibration, live capture, camera intrinsics calibration, detection review,
+solving, and result export. Run `bash start.sh` in the extracted directory to
+configure and launch the app on first use. See the [installation guide](requement.md)
+(Chinese) and the [maintenance notes](AGENTS.md).
 
-本版支持眼在手上与眼在手外两种模式。可直接载入已有数据集或使用内置示例。支持通过 LiteArm 串口读取末端位姿并与相机图像一起采集。
+This edition supports both eye-in-hand and eye-to-hand modes. You can load an
+existing dataset or use the built-in examples, and read end-effector poses over
+the LiteArm serial port while capturing camera images.
 
-## 功能
+# HandEye Studio
 
-- **两种标定模式**：一套界面完成眼在手上 / 眼在手外标定。
-- **相机预览** 支持 RealSense、Orbbec 和普通 UVC 相机。
-- **相机内参标定**：现场采集 标准 ChArUco 板卡图像，求解 `fx/fy/cx/cy` 和
-  畸变系数，应用后供 UVC 现场采集和手眼标定使用；结果保存到
-  `calibrations/intrinsics/`，下次启动可直接载入，无需重复标定。
-- **板卡检测**：自动识别 ChArUco 7×5 和 5×5，方格 30 mm、标记 22 mm。仅提供 7×5 示例和 PDF。
-- **数据兼容**：可直接读取现有 D435i/LiteArm 采集脚本生成的 `capture.json`，也可导入自定义 JSON / CSV。
-- **质量筛选**：逐视角显示角点数量与重投影误差，可调整阈值、手动排除异常视角。
-- **5 种求解算法**：PARK、TSAI、HORAUD、DANIILIDIS、ANDREFF，自动按中位平移残差选择最佳。
-- **结果可视化**：逐姿态残差小多图、可旋转缩放的 3D 标定场景、矩阵与 RPY 摘要。
-- **规范导出**：JSON / YAML，包含变换矩阵、内参、板卡参数、逐姿态残差及方法对比。
-- **内置示例**：无需硬件即可完整走通检测、求解、导出流程。
+## Features
 
-## 快速开始
+- **Two calibration modes**: complete eye-in-hand or eye-to-hand calibration in
+  one interface.
+- **Camera preview**: supports RealSense, Orbbec, and ordinary UVC cameras.
+- **Camera intrinsics calibration**: capture images of the standard ChArUco
+  board on site to solve `fx/fy/cx/cy` and distortion coefficients. The result
+  is used for UVC field capture and hand-eye calibration and is saved to
+  `calibrations/intrinsics/`, so it can be loaded on the next launch without
+  recalibrating.
+- **Board detection**: automatically recognizes ChArUco 7×5 and 5×5 boards with
+  30 mm squares and 22 mm markers. Examples and the PDF are provided for 7×5 only.
+- **Data compatibility**: reads `capture.json` produced by existing D435i/LiteArm
+  capture scripts, and imports custom JSON / CSV manifests.
+- **Quality filtering**: shows corner counts and reprojection error per view,
+  lets you adjust thresholds, and excludes anomalous views manually.
+- **Five solvers**: PARK, TSAI, HORAUD, DANIILIDIS, and ANDREFF, ranked
+  automatically by median translation residual.
+- **Result visualization**: per-pose residual small multiples, a rotatable and
+  zoomable 3D calibration scene, and matrix and RPY summaries.
+- **Structured export**: JSON / YAML containing transform matrices, intrinsics,
+  board parameters, per-pose residuals, and method comparison.
+- **Built-in examples**: run detection, solving, and export end to end without
+  hardware.
 
-建议使用 Ubuntu 22.04 x86_64 桌面版和系统 Python 3.10。在浅色版项目目录打开终端，以普通用户执行以下命令。
+## Quick start
+
+Ubuntu 22.04 x86_64 desktop and system Python 3.10 are recommended. Open a
+terminal in the light edition project directory and run the following command as
+a normal user.
 
 ```bash
 bash start.sh
 ```
 
-首次安装需要联网。脚本按需调用 sudo 补齐系统库，并安装本机桌面用户的 USB 和串口规则。安装后重新插拔设备。已有同名不同内容的规则会保留，请检查提示。脚本不会连接机械臂或写入相机。
+The first installation needs network access. The script uses sudo as needed to
+install system libraries and USB/serial udev rules for the desktop user. Replug
+devices after installation. Existing rule files with the same name but different
+content are preserved; check the prompt. The script never connects to the arm or
+writes to the camera.
 
-默认虚拟环境为 `~/.venvs/handeye_studio_light`。如需改位置，请在安装和启动前都设置 `export HAND_EYE_VENV=/绝对路径/venv`。启动时显式设置的 `PYTHON_BIN` 优先级最高，使用新环境前请取消旧的覆盖设置。
+The default virtual environment is `~/.venvs/handeye_studio_light`. To move it,
+set `export HAND_EYE_VENV=/absolute/path/venv` before both install and start. An
+explicitly set `PYTHON_BIN` at launch has the highest priority; clear any old
+override before using a new environment.
 
-| 命令 | 用途 |
+| Command | Purpose |
 | --- | --- |
-| `./install.sh --check` | 检查运行库、标定板识别和 SDK 接口，不打开硬件 |
-| `./install.sh --no-system` | 已具备系统库及设备权限时跳过 apt 和 udev |
-| `./install.sh --base-only` | 仅安装基础依赖，适合离线数据和普通 UVC 相机。检查时也加此选项 |
-| `./install.sh --dev` | 额外安装 pytest 和 PDF 测试工具 |
-| `./run_tests.sh` | 运行自动化测试 |
+| `./install.sh --check` | Check runtime libraries, board detection, and SDK interfaces without opening hardware |
+| `./install.sh --no-system` | Skip apt and udev when system libraries and device permissions are already present |
+| `./install.sh --base-only` | Install base dependencies only, for offline data and ordinary UVC cameras. Add it to checks too |
+| `./install.sh --dev` | Also install pytest and PDF test tooling |
+| `./run_tests.sh` | Run the automated test suite |
 
-完整安装包含 RealSense、Orbbec、LiteArm 的 Python 接口。为避免多个包覆盖 cv2，脚本单独安装 [pyorbbecsdk2 2.1.2](https://pypi.org/project/pyorbbecsdk2/2.1.2/) 并跳过其依赖解析。pip check 可能报告未满足的依赖。请保留 requirements.txt 指定的 OpenCV contrib 版本。
+A full installation includes the Python interfaces for RealSense, Orbbec, and
+LiteArm. To keep multiple packages from overwriting cv2, the script installs
+[pyorbbecsdk2 2.1.2](https://pypi.org/project/pyorbbecsdk2/2.1.2/) separately
+and skips its dependency resolution. `pip check` may report unmet dependencies.
+Keep the OpenCV contrib version pinned in requirements.txt.
 
-安装成功后，在「标定准备」核对相机、彩色分辨率和内参来源。新电脑不会自动继承旧电脑的本地标定记录。可加载匹配的内参文件，或使用标定板重新标定。维护说明见 [AGENTS.md](AGENTS.md)。
+After installation, verify the camera, color resolution, and intrinsics source
+in「标定准备」. A new computer does not inherit local calibration records from an
+old one. Load a matching intrinsics file or recalibrate with the board. See
+[AGENTS.md](AGENTS.md) for maintenance notes.
 
-## 相机内参标定（普通相机首次使用必做）
+## Camera intrinsics calibration (required first for ordinary cameras)
 
+Entry: 「标定准备」→「③ 获取相机内参」.
 
+On Linux, when no dataset is loaded, the home page checks video devices, USB
+devices, and local intrinsics files every second. After a change, it enumerates
+devices and reads parameters in a separate process without starting a video
+stream. Detection pauses while the capture or calibration window is open. You
+can refresh manually and choose the camera and color resolution in the
+drop-downs. Capture and calibration windows reuse the selected device and
+available resolutions.
 
-入口：「标定准备」→「③ 获取相机内参」。
+- Prefer the matching intrinsics specified for this session, then local matching
+  records, then factory parameters.
+- For devices such as RealSense D405, inverse Brown distortion is fitted from SDK
+  pixel unprojection to an OpenCV five-parameter model. The fit is verified with
+  interleaved samples across the full frame; if the maximum deviation exceeds
+  0.1 px, calibrate manually or load a matching file. This threshold only
+  measures numerical agreement with the SDK. Existing local calibrations take
+  priority; automatic conversion never writes to the camera or overwrites files.
+- RealSense queries 30 fps color streams. Standard Brown is used directly,
+  Modified Brown is fitted by SDK forward projection, and Inverse Brown by SDK
+  unprojection.
+- Orbbec is handled according to the selected color stream model. Standard Brown
+  and K6 support 5 and 8 parameters respectively, keeping denominator terms and
+  checking projection round-trip error. Improved and inverse Brown are fitted by
+  the model formulas, and maximum sample deviation must not exceed 0.1 px.
+  Gemini 305 assumes an already-corrected color stream; other devices are
+  classified by the SDK NONE flag or coefficients. The image alone cannot tell
+  whether firmware has already undistorted the stream.
+- Expand「内参详情」to view adaptation status and applicable error metrics.
+  Numerical checks do not represent physical calibration accuracy. For
+  unsupported fisheye streams, use pin-hole images rectified by the vendor with
+  matching intrinsics.
+- When no usable record exists, ordinary USB cameras show「待标定」. Click
+  「标定相机内参」or「加载内参文件」.
+- If a camera has no unique serial number, confirm the device identity and
+  resolution after swapping devices.
 
-在 Linux 上，未载入数据集时，首页每秒检查视频设备、USB 设备和本地内参文件的变化。
-变化后在独立进程中枚举设备和读取参数，不启动视频流。打开采集或标定窗口期间暂停首页探测。
-可手动刷新，在下拉框选择相机和彩色分辨率。采集和标定窗口会沿用所选设备及可用的分辨率。
+Procedure:
 
-- 优先使用本次指定的匹配内参，其次使用本地匹配记录，最后尝试读取出厂参数。
-- RealSense D405 等设备的反向 Brown 畸变由 SDK 像素反投影拟合为 OpenCV 五参数模型。使用全画面交错采样点验证，最大偏差超过 0.1 px 时需手动标定或载入匹配文件。此阈值仅衡量与 SDK 的数值一致性。已有本地标定优先，自动转换不会写入相机或覆盖文件。
-- RealSense 查询 30 fps 彩色流。标准 Brown 直接使用，Modified Brown 按 SDK 正向投影拟合，Inverse Brown 按 SDK 反投影拟合。
-- Orbbec 根据所选彩色流的模型处理。标准 Brown 和 K6 分别支持 5 和 8 参数，保留分母项，并检查投影往返误差。改进和反向 Brown 按模型公式拟合，最大采样偏差不得超过 0.1 px。Gemini 305 沿用已校正彩色流假设，其他设备按 SDK 的 NONE 标识或系数判断。无法仅凭画面判断固件是否已去畸变。
-- 展开「内参详情」可查看适配状态及适用的误差指标。数值检查不代表实物标定精度。未支持的鱼眼流请先使用厂商校正后、带对应内参的针孔图像。
-- 无可用记录时，普通 USB 相机显示「待标定」。点击「标定相机内参」或「加载内参文件」。
-- 如相机没有唯一序列号，请在更换设备后确认设备身份和分辨率。
+1. Choose the camera type: RealSense or USB / UVC.
+2. Choose the device. UVC devices are usually color nodes such as `/dev/video0`
+   or `/dev/video8`.
+3. Choose the resolution and click「连接相机」.
+4. Move the camera or board so the board appears at different positions,
+   distances, and tilt angles.
+5. Click「采集当前视角」. Capture **10–15 views**.
+6. Click「求解内参」and check RMS, worst per-view error, and distortion
+   coefficients. 「固定 k3」is checked by default to reduce overfitting with few
+   views; uncheck it for the full five-parameter model.
+7. Click「应用内参」:
+   - saves a JSON file to `calibrations/intrinsics/`;
+   - fills the values back on the「标定准备」page;
+   - re-detects the current dataset if one is loaded.
+8. 「相机内参」shows the source, resolution, available camera name, and RMS.
+   Expand the details to copy parameters.
 
-流程：
+Datasets use their embedded intrinsics first. When intrinsics are missing, the
+app looks up the newest matching record in `calibrations/intrinsics/` by device
+identity and resolution. You can also click「加载内参文件」; the file must
+provide the camera matrix, image width and height, and distortion coefficients.
+When the device identity is absent, confirm the camera yourself. New UVC records
+prefer `/dev/v4l/by-id`; old records match by device path and available names.
+Unmatched RealSense and Orbbec cameras use device intrinsics.
 
-1. 选择相机类型：RealSense 或 USB 相机 / UVC。
-2. 选择设备；UVC 设备通常为 `/dev/video0`、`/dev/video8` 等彩色节点。
-3. 选择分辨率并点击「连接相机」。
-4. 移动相机或标定板，让板卡以不同位置、距离、倾斜角度出现。
-5. 点击「采集当前视角」，建议采集 **10–15 张**。
-6. 点击「求解内参」，检查 RMS、逐视角最差误差和畸变系数。
-   默认勾选「固定 k3」以减少视角不足时的过拟合；需要完整 5 参数模型时可取消。
-7. 点击「应用内参」：
-   - 自动保存 JSON 到 `calibrations/intrinsics/`；
-   - 回填到「标定准备」页；
-   - 如果已有数据集，会自动重新检测。
-8. 「相机内参」显示来源、分辨率及可用的相机名称和 RMS。展开详情可复制参数。
+## Live capture
 
-数据集优先使用自带内参。缺少内参时，软件按设备标识和分辨率查找
-`calibrations/intrinsics/` 中最新的匹配记录。也可点击「加载内参文件」，
-文件需要提供相机矩阵、图像宽高和对应的畸变系数。没有设备标识时需自行确认相机身份。
-UVC 新记录优先使用 /dev/v4l/by-id，旧记录按设备路径和可用的名称匹配。RealSense 和 Orbbec 未匹配时使用设备内参。
+1. Enter「现场采集」from the preparation page, connect the camera, and check
+   intrinsics and board detection status.
+2. Make sure no other software holds the arm serial port. Leave auto-detection
+   empty or enter the port manually, click「连接机械臂」, and confirm that
+   `T_base_flange` updates live.
+3. Connections are read-only by default. Set the board feedforward parameters
+   before enabling the arm. Support the arm, then click「启动零重力（拖拽示教）」
+   and confirm. Click「关闭零重力」to request exit.
+4. After the arm settles, click「采集当前视角」. The app saves the image and
+   end-effector pose together. Click「完成并载入标定」when done.
 
-## 现场采集
+## Workflow
 
-1. 从标定准备页进入「现场采集」，连接相机，检查内参与标定板识别状态。
-2. 确保其他软件未占用机械臂串口。留空自动检测或手动填写端口，点击「连接机械臂」，确认 T_base_flange 实时更新。
-3. 连接后默认只读。请先设定标定板的前馈参数，再使能机械臂。托住机械臂后，点击「启动零重力（拖拽示教）」并确认。点击「关闭零重力」可请求退出。
-4. 待机械臂停稳，点击「采集当前视角」。程序同步保存图像和末端位姿。完成采集后点击「完成并载入标定」。
+1. **Choose the calibration mode**: switch between eye-in-hand and eye-to-hand
+   at the top left.
+2. **Prepare data**: click the dataset area to choose a folder or drag a folder
+   into it, or use a built-in example.
+3. **Check configuration**: confirm camera intrinsics and board dimensions. If
+   measured dimensions differ, turn off scaling and print again. When intrinsics
+   are missing or the resolution differs, recalibrate or import a matching file;
+   the app detects mismatches automatically.
+4. **Detection review**: click「下一步 · 检测复查」and check each view.
+5. **Filter views**: filter by reprojection error and corner count, and exclude
+   anomalous views when needed.
+6. **Solve and export**: open「求解与导出」, compare methods, inspect residuals
+   and the 3D scene, and export results.
 
-## 使用流程
+Shortcuts: `Ctrl+O` load data, `Ctrl+R` re-detect, `F5` solve, `Ctrl+E` export,
+`Ctrl+1/2/3/4` open preparation, live capture, detection review, and results.
 
-1. **选择标定方式**：在左上角切换“眼在手上 / 眼在手外”。
-2. **准备数据**：点击数据集区域选择文件夹或将文件夹拖入该区域，
-   或使用内置示例。
-3. **核对配置**：确认相机内参和标定板尺寸。若实测尺寸不符，请关闭缩放后重新打印。
-   内参缺失或分辨率不匹配时，请重新标定或导入匹配文件，软件会自动检测。
-4. **检测复查**：点击「下一步 · 检测复查」，检查每个视角。
-5. **筛选视角**：按重投影误差和角点数量筛选，必要时排除异常视角。
-6. **求解与导出**：进入“求解与导出”，比较方法、查看残差与 3D 场景，导出结果。
+## Coordinate conventions
 
-快捷键：`Ctrl+O` 载入数据，`Ctrl+R` 重新检测，`F5` 求解，`Ctrl+E` 导出，
-`Ctrl+1/2/3/4` 分别打开标定准备、现场采集、检测复查、标定结果。
-
-## 坐标系约定
-
-统一使用齐次变换记号：
+All transforms use homogeneous notation:
 
 ```
 p_A = T_A_B @ p_B
 ```
 
-即 **`T_A_B` 把 B 坐标系中的点变换到 A 坐标系**，同时也是“B 在 A 中的位姿”。
+That is, **`T_A_B` transforms points in frame B into frame A**, and is also the
+pose of B in A.
 
-### 眼在手上
+### Eye-in-hand
 
-相机固定在末端法兰，标定板固定在环境中：
+The camera is fixed to the end-effector flange and the board is fixed in the
+environment:
 
 ```
 T_base_flange_i @ T_flange_cam @ T_cam_board_i = T_base_board
 ```
 
-输出：
+Outputs:
 
-- `T_flange_cam`：相机在法兰坐标系中的位姿；
-- `T_base_board`：标定板在机器人基座坐标系中的位姿。
+- `T_flange_cam`: pose of the camera in the flange frame;
+- `T_base_board`: pose of the board in the robot base frame.
 
-### 眼在手外
+### Eye-to-hand
 
-相机固定在环境中，标定板固定在末端法兰：
+The camera is fixed in the environment and the board is fixed to the end-effector
+flange:
 
 ```
 T_base_flange_i @ T_flange_board = T_base_cam @ T_cam_board_i
 ```
 
-输出：
+Outputs:
 
-- `T_base_cam`：相机在机器人基座坐标系中的位姿；
-- `T_flange_board`：标定板在法兰坐标系中的位姿。
+- `T_base_cam`: pose of the camera in the robot base frame;
+- `T_flange_board`: pose of the board in the flange frame.
 
-### 相机坐标系
+### Camera frame
 
-板卡检测使用 OpenCV 相机坐标系：**+x 向右、+y 向下、+z 沿光轴向前**。
-如果下游感知栈使用别的相机坐标约定，需要在外部额外乘一个固定的坐标轴旋转
-矩阵，不要靠修改标定结果里的数值来“凑”。例如现有 `VLA_ws` 工具使用的
-“+y 向上、-z 向前”相机系，换算为：
+Board detection uses the OpenCV camera frame: **+x right, +y down, +z forward
+along the optical axis**. If a downstream perception stack uses another camera
+convention, multiply by a fixed axis rotation externally instead of adjusting
+numbers in the calibration result. For example, to convert to the "+y up, -z
+forward" camera frame used by the existing `VLA_ws` tool:
 
 ```python
 F4 = np.diag([1.0, -1.0, -1.0, 1.0])
 T_a_cam_project = T_a_cam_cv @ F4
 ```
 
-### 机器人位姿
+### Robot pose
 
-输入位姿统一为 `T_base_flange`：末端法兰在机器人基座中的位姿。
-CSV 中的 `rx/ry/rz` 默认按 **ZYX 内旋 RPY** 解释：
+Input poses are always `T_base_flange`: the pose of the end-effector flange in
+the robot base frame. `rx/ry/rz` in CSV files are interpreted as **intrinsic
+ZYX RPY** by default:
 
 ```
 R = Rz(yaw) @ Ry(pitch) @ Rx(roll)
 ```
 
-## 数据格式
+## Data formats
 
-### 1. 兼容现有采集脚本的 `capture.json`
+### 1. `capture.json` compatible with existing capture scripts
 
-目录中放图像以及：
+Place images and the manifest in a directory:
 
 ```json
 {
@@ -192,11 +271,11 @@ R = Rz(yaw) @ Ry(pitch) @ Rx(roll)
 }
 ```
 
-`mode` 可为 `wrist` / `eye_in_hand` / `eye-in-hand` / `eih`，或
-`fixed` / `eye_to_hand` / `eye-to-hand` / `eth`。也接受 `poses` 而不是
-`captures`。
+`mode` may be `wrist` / `eye_in_hand` / `eye-in-hand` / `eih`, or `fixed` /
+`eye_to_hand` / `eye-to-hand` / `eth`. `poses` is also accepted instead of
+`captures`.
 
-### 2. 简单 JSON 清单
+### 2. Simple JSON manifest
 
 ```json
 {
@@ -208,26 +287,29 @@ R = Rz(yaw) @ Ry(pitch) @ Rx(roll)
 }
 ```
 
-`pose` 为 `[x, y, z, roll, pitch, yaw]`（米 / 弧度），也支持
-`[x, y, z, qx, qy, qz, qw]`。
+`pose` is `[x, y, z, roll, pitch, yaw]` (meters / radians);
+`[x, y, z, qx, qy, qz, qw]` is also supported.
 
 ### 3. CSV / TSV
 
-文件名可为 `poses.csv`、`robot_poses.csv`，分隔符可以是逗号或制表符：
+File names may be `poses.csv` or `robot_poses.csv`; the delimiter may be comma or
+tab:
 
 ```csv
 image,x,y,z,rx,ry,rz
 0000.png,0.421,-0.103,0.362,0.101,-0.201,0.302
 ```
 
-- 默认单位：米、弧度。
-- 列名带 `_mm`（如 `x_mm`）时自动转为米；带 `_deg`（如 `rx_deg`）时自动转为弧度。
-- 支持 `roll/pitch/yaw` 以及 `qx,qy,qz,qw` 四元数列。
-- 图像路径相对于清单所在目录，也支持 `images/`、`rgb/`、`color/` 子目录。
+- Default units are meters and radians.
+- Columns ending in `_mm` (such as `x_mm`) are converted to meters; columns
+  ending in `_deg` (such as `rx_deg`) are converted to radians.
+- `roll/pitch/yaw` and quaternion columns `qx,qy,qz,qw` are supported.
+- Image paths are relative to the manifest directory; `images/`, `rgb/`, and
+  `color/` subdirectories are also supported.
 
-### 4. 相机内参 JSON
+### 4. Camera intrinsics JSON
 
-支持常见写法：
+Common forms are supported:
 
 ```json
 {
@@ -238,16 +320,21 @@ image,x,y,z,rx,ry,rz
 }
 ```
 
-也兼容 `camera_matrix`、`K`、`fx/fy/cx/cy`、`camera.intrinsics` 嵌套写法。
-工具「应用内参」保存的文件把矩阵和畸变系数放在顶层，相机名称 / 设备路径 / 分辨率
-放在 `camera` 中；这些文件存放在 `calibrations/intrinsics/`，之后可通过「加载内参文件」
-手动载入。
+`camera_matrix`, `K`, `fx/fy/cx/cy`, and nested `camera.intrinsics` are also
+accepted. Files saved by「应用内参」store the matrix and distortion coefficients
+at the top level, with camera name / device path / resolution under `camera`.
+They are stored in `calibrations/intrinsics/` and can be loaded later with
+「加载内参文件」.
 
-### 5. 标定板 JSON
+### 5. Board JSON
 
-旧版 5×5 内角点板有 6×6 个方格，使用 DICT_4X4_50 和 legacy_pattern=true，方格 30 mm。自动识别默认标记边长 22.5 mm，导入数据时也支持清单记录的 22 mm。PDF 和示例仍仅提供 7×5 格版本。
+The legacy 5×5 inner-corner board has 6×6 squares, uses DICT_4X4_50, and sets
+`legacy_pattern=true` with 30 mm squares. Automatic detection defaults to a
+22.5 mm marker length, while data import also accepts the 22 mm recorded in the
+manifest. The PDF and examples are provided for the 7×5 board only.
 
-下方为 7×5 示例。导入 5×5 时将 squares_x 设为 5，其余参数保持一致。
+The 7×5 example follows. For a 5×5 board, set `squares_x` to 5 and keep the
+other parameters unchanged.
 
 ```json
 {
@@ -261,100 +348,126 @@ image,x,y,z,rx,ry,rz
 }
 ```
 
-[下载 A4 横向标定板](docs/ChArUco_A4_7x5.pdf)。按实际大小 100% 打印，核对图案宽 210 mm、高 150 mm。共 24 个内角点，默认至少 8 个。5×5 对应 16 个内角点。缺少板型时从图像识别，每个数据集只用一种板型。尺寸无法从照片中验证，请先核对实物。
+[Download the A4 landscape board](docs/ChArUco_A4_7x5.pdf). Print at 100% actual
+size and verify the pattern is 210 mm wide and 150 mm high. The 7×5 board has 24
+inner corners and needs at least 8 by default; the 5×5 board has 16. When the
+board type is missing, it is recognized from the image, and each dataset uses
+only one board type. Dimensions cannot be verified from a photo; check the
+physical board first.
 
-## 算法与指标
+## Algorithms and metrics
 
-求解使用 OpenCV `cv2.calibrateHandEye`：
+Solving uses OpenCV `cv2.calibrateHandEye`:
 
-| 方法 | 说明 |
+| Method | Notes |
 | --- | --- |
-| PARK | 通常最稳健，默认候选 |
-| TSAI | 经典两步法 |
-| HORAUD | 基于旋转的闭式解 |
-| DANIILIDIS | 同时约束旋转与平移 |
-| ANDREFF | 对噪声较敏感，但有时表现最好 |
+| PARK | Usually the most robust; default candidate |
+| TSAI | Classic two-step method |
+| HORAUD | Closed-form solution based on rotation |
+| DANIILIDIS | Constrains rotation and translation together |
+| ANDREFF | Sensitive to noise, but sometimes performs best |
 
-每种方法都会用 `A_i X B_i = Z` 的平均得到常量变换 `Z`，然后计算逐视角的
-板卡位姿预测误差。方法排序按 **中位平移残差**，再按旋转残差。
+Each method averages `A_i X B_i = Z` to obtain the constant transform `Z`, then
+computes per-view board pose prediction error. Methods are ranked by **median
+translation residual**, then rotation residual.
 
-质量标签：
+Quality labels:
 
-| 标签 | 中位平移误差 | 中位旋转误差 |
+| Label | Median translation error | Median rotation error |
 | --- | --- | --- |
 | 优秀 | ≤ 2 mm | ≤ 0.4° |
 | 良好 | ≤ 5 mm | ≤ 1.0° |
 | 可用 | ≤ 10 mm | ≤ 2.0° |
-| 偏低 | 更大 | 更大 |
+| 偏低 | Larger | Larger |
 
-残差衡量的是“图像观测 + 机器人位姿 + 标定结果”三者的一致性，**不等同于**
-标定参数相对真实的绝对误差。关键应用建议再用独立验证点检查。
+Residuals measure consistency between image observations, robot poses, and the
+calibration result; they are **not** absolute error relative to ground truth.
+For critical applications, validate with independent check poses.
 
-## 导出
+## Export
 
-默认导出到数据集的 `handeye_result/` 目录，也可另存为 JSON 或 YAML。
-主要字段：
+Results are exported to the dataset's `handeye_result/` directory by default,
+or saved as JSON / YAML elsewhere. Main fields:
 
-- `transforms`：按模式给出 `T_flange_cam` / `T_base_board` 或
-  `T_base_cam` / `T_flange_board`，含矩阵、平移、RPY；
-- `metrics`：中位 / 最大残差、常量变换离散度；
-- `methods`：所有成功方法的对比；
-- `poses`：参与求解的每个视角及残差；
-- `camera`、`board`：复现标定所需的完整参数；
-- `conventions`：坐标系与单位说明。
+- `transforms`: `T_flange_cam` / `T_base_board` or `T_base_cam` /
+  `T_flange_board` depending on mode, with matrix, translation, and RPY;
+- `metrics`: median / maximum residuals and constant-transform dispersion;
+- `methods`: comparison of all successful methods;
+- `poses`: each view used in solving and its residual;
+- `camera`, `board`: complete parameters needed to reproduce the calibration;
+- `conventions`: coordinate frames and units.
 
-## 内置示例
+## Built-in examples
 
-`datasets/demo_eye_in_hand` 与 `datasets/demo_eye_to_hand` 为合成数据：
-图像中渲染了 ChArUco 板，机器人位姿由已知手眼变换反推并加入小幅噪声，其中
-有一个刻意的异常视角用于演示诊断与排除。`capture.json` 中的
-`ground_truth` 仅用于自检。
+`datasets/demo_eye_in_hand` and `datasets/demo_eye_to_hand` are synthetic data:
+images render a ChArUco board, robot poses are derived from a known hand-eye
+transform with small noise, and each dataset contains one deliberate outlier
+view for demonstrating diagnostics and exclusion. `ground_truth` in
+`capture.json` is used only for self-checks.
 
-## 项目结构
+## Project structure
 
 ```
-handeye_calibration_tool/
-├── app.py                     # 启动入口
-├── run.sh                     # 推荐启动脚本（/usr/bin/python3）
-├── run_tests.sh               # 测试入口
+handeye_calibration_light/
+├── app.py                     # Entry point
+├── start.sh                   # One-click setup and launch
+├── install.sh                 # Environment and system dependency installer
+├── runtime.sh                 # Interpreter selection shared by scripts
+├── run.sh                     # Launch script
+├── run_tests.sh               # Test entry point
+├── requement.md               # Installation guide (Chinese)
+├── AGENTS.md                  # Maintenance notes (agent.md is a symlink)
+├── handeye.rules              # udev rules for USB and serial devices
 ├── handeye_studio/
-│   ├── state.py               # 工作流共享状态
+│   ├── state.py               # Shared workflow state
 │   ├── core/
-│   │   ├── geometry.py        # 刚体变换约定与工具
-│   │   ├── boards.py          # 板卡生成、检测、打印预览
-│   │   ├── dataset.py         # JSON / CSV 数据加载
-│   │   ├── calibration.py     # 两种模式的求解、残差与质量
-│   │   ├── hardware.py        # RealSense / UVC / LiteArm 连接封装
-│   │   ├── intrinsics.py      # 相机内参求解与 JSON 导出
-│   │   ├── capture.py         # 现场采集会话与 capture.json 持久化
-│   │   ├── demo.py            # 合成示例数据
-│   │   └── export.py          # JSON / YAML 导出
-│   └── ui/                    # PyQt5 界面、图表、3D 场景、采集与内参窗口
-├── datasets/                  # 内置示例数据
-├── captures/                  # 现场采集输出（运行时生成）
-├── calibrations/intrinsics/   # 相机内参标定结果（运行时生成）
-└── tests/test_core.py         # 核心算法与数据格式测试
+│   │   ├── geometry.py        # Rigid transform conventions and helpers
+│   │   ├── boards.py          # Board generation, detection, print preview
+│   │   ├── dataset.py         # JSON / CSV data loading
+│   │   ├── calibration.py     # Solving, residuals, and quality for both modes
+│   │   ├── hardware.py        # RealSense / UVC / LiteArm connection wrappers
+│   │   ├── camera_probe.py    # Device enumeration and capability probing
+│   │   ├── intrinsics.py      # Camera intrinsics solving and JSON export
+│   │   ├── capture.py         # Live capture session and capture.json persistence
+│   │   ├── demo.py            # Synthetic example data
+│   │   └── export.py          # JSON / YAML export
+│   └── ui/                    # PyQt5 interface, charts, 3D scene, capture and
+│                              # intrinsics dialogs, camera monitor, theme
+├── docs/                      # Documentation, board PDF, screenshots
+├── datasets/                  # Built-in example data
+├── captures/                  # Live capture output (generated at runtime)
+├── calibrations/intrinsics/   # Camera intrinsics results (generated at runtime)
+├── tests/test_core.py         # Core algorithms and data format tests
+└── tests/test_intrinsics_ui.py # Offline intrinsics workflow tests
 ```
 
-## 测试
+## Tests
 
 ```bash
 ./run_tests.sh
 ```
 
-当前 ROS 环境的 `launch_testing` pytest 插件与 pytest 9 不兼容，因此
-`run_tests.sh` 会设置 `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`，避免无关插件
-干扰本工具测试。
+The current ROS environment's `launch_testing` pytest plugin is incompatible
+with pytest 9, so `run_tests.sh` sets `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` to keep
+unrelated plugins from interfering with this tool's tests.
 
-## 已知边界
+## Known limitations
 
-- 同一串口请仅由一个程序管理。已有采集脚本生成的 `capture.json` 仍可导入。
-- 相机目前只使用彩色流，不采集深度图。Orbbec 支持通过厂商 SDK 读取彩色流。
-- 普通 UVC 接口通常无法读取出厂内参，可加载匹配文件或现场标定。内参绑定
-  相机设备和分辨率，换设备 / 换分辨率后需重新标定。
-- UVC 高分辨率（如 1280×720 / 1280×800）建议连接 USB3；USB2 下可能启动超时或掉线。
-- 3 组位姿只是数学下限；建议至少 10–20 组，且覆盖较大范围的位置与旋转变化。
-- 标定板必须刚性固定。眼在手上时板固定、相机运动；眼在手外时相机固定、板随末端运动。
-- 板卡尺寸、相机内参与图像 / 位姿时间同步是导致残差偏大的最常见原因。
-- 本机若同时安装了系统 Matplotlib 与用户态 Matplotlib，`_shims/` 中的
-  namespace shim 用于避免 `mpl_toolkits` 版本错配；不要删除该目录。
+- Only one program should own a serial port. `capture.json` produced by
+  existing capture scripts can still be imported.
+- The camera currently uses the color stream only and does not capture depth.
+  Orbbec color streams are read through the vendor SDK.
+- Ordinary UVC interfaces usually cannot read factory intrinsics; load a
+  matching file or calibrate on site. Intrinsics are bound to the camera device
+  and resolution, so recalibrate after changing either.
+- For high-resolution UVC streams (such as 1280×720 / 1280×800), connect USB3;
+  USB2 may time out or drop out at startup.
+- Three poses are only the mathematical minimum; 10–20 poses covering a wide
+  range of positions and rotations are recommended.
+- The board must be rigidly fixed. In eye-in-hand the board stays fixed and the
+  camera moves; in eye-to-hand the camera stays fixed and the board moves with
+  the end effector.
+- Board dimensions, camera intrinsics, and time synchronization between images
+  and poses are the most common causes of large residuals.
+- When system and user Matplotlib installations coexist, the namespace shim in
+  `_shims/` prevents `mpl_toolkits` version mismatches. Do not delete it.
