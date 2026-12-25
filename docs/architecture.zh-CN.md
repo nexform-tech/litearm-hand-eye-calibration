@@ -14,8 +14,8 @@ HandEye Studio 是基于 PyQt5 的桌面应用，用于标定相机与 LiteArm �
 
 | 组件 | 职责 | 依赖 |
 |---|---|---|
-| `app.py` | Qt 应用入口与主题启动 | `handeye_studio.ui.main_window` |
-| `handeye_studio/state.py` | 工作流共享状态：模式、数据集、板卡、内参、观测、求解结果 | numpy、core 模块 |
+| `src/handeye_studio/app.py` | Qt 应用入口与主题启动 | `handeye_studio.ui.main_window` |
+| `src/handeye_studio/state.py` | 工作流共享状态：模式、数据集、板卡、内参、观测、求解结果 | numpy、core 模块 |
 | `core/geometry.py` | 刚体变换约定、RPY 与四元数工具 | numpy |
 | `core/boards.py` | ChArUco 7×5 与旧版 5×5 板卡定义、生成和检测 | OpenCV |
 | `core/dataset.py` | 加载 `capture.json`、JSON、CSV / TSV 清单 | numpy、OpenCV |
@@ -35,6 +35,10 @@ HandEye Studio 是基于 PyQt5 的桌面应用，用于标定相机与 LiteArm �
 | `ui/standard_board.py` | 可打印 ChArUco 板卡预览与 A4 PDF | core/boards、Qt PDF |
 | `ui/theme.py`、`ui/widgets.py`、`ui/charts.py` | 浅色主题色、共用控件、残差图、QPainter 3D 场景 | PyQt5、matplotlib |
 | `install.sh`、`runtime.sh`、`run.sh`、`start.sh`、`handeye.rules` | 环境安装、解释器选择、启动与设备权限 | bash、apt、udev |
+
+## 打包
+
+`pyproject.toml` 定义发行包 `litearm-hand-eye-calibration`，导入包为 `src/` 下的 `handeye_studio`。核心依赖为 `numpy`、`opencv-contrib-python-headless==4.10.0.84` 和 `PyYAML`。可选依赖有 `app`（PyQt5 与 Matplotlib）、`hardware`（RealSense 与 LiteArm SDK）和 `dev`（pytest）。`pyorbbecsdk2` 以 `--no-deps` 单独安装。内置示例数据作为包数据位于 `handeye_studio/data/datasets`，通过 `handeye_studio.data` 暴露。
 
 ## 数据流
 

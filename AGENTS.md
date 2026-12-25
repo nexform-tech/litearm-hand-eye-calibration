@@ -20,9 +20,11 @@
 
 | 模块 | 责任 |
 | --- | --- |
-| app.py、handeye_studio/state.py | Qt 入口和共享状态 |
-| handeye_studio/core | 标定板、数据集、内参、坐标变换、手眼求解和硬件接口 |
-| handeye_studio/ui | 主窗口、准备页、相机监控、采集、检测复查和结果页 |
+| src/handeye_studio/app.py、src/handeye_studio/state.py | Qt 入口和共享状态 |
+| src/handeye_studio/core | 标定板、数据集、内参、坐标变换、手眼求解和硬件接口 |
+| src/handeye_studio/ui | 主窗口、准备页、相机监控、采集、检测复查和结果页 |
+| src/handeye_studio/data | 包内置示例数据（`demo_dataset_dir(mode)`） |
+| pyproject.toml | 发行包 `litearm-hand-eye-calibration`、依赖与可选依赖（app、hardware、dev） |
 | install.sh、runtime.sh、handeye.rules | 安装、解释器选择和 Linux 设备权限 |
 
 ## 维护约定

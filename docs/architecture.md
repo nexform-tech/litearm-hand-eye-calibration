@@ -23,8 +23,8 @@ from dataset, saved local records, then vendor parameters; OpenCV contrib
 
 | Component | Responsibility | Depends on |
 |---|---|---|
-| `app.py` | Qt application entry and theme startup | `handeye_studio.ui.main_window` |
-| `handeye_studio/state.py` | Shared workflow state: mode, dataset, board, intrinsics, observations, solution | numpy, core modules |
+| `src/handeye_studio/app.py` | Qt application entry and theme startup | `handeye_studio.ui.main_window` |
+| `src/handeye_studio/state.py` | Shared workflow state: mode, dataset, board, intrinsics, observations, solution | numpy, core modules |
 | `core/geometry.py` | Rigid-transform conventions, RPY and quaternion helpers | numpy |
 | `core/boards.py` | ChArUco 7×5 and legacy 5×5 board specs, generation, detection | OpenCV |
 | `core/dataset.py` | Load `capture.json`, JSON, CSV / TSV manifests | numpy, OpenCV |
@@ -44,6 +44,16 @@ from dataset, saved local records, then vendor parameters; OpenCV contrib
 | `ui/standard_board.py` | Print-ready ChArUco board preview and A4 PDF | core/boards, Qt PDF |
 | `ui/theme.py`, `ui/widgets.py`, `ui/charts.py` | Light theme tokens, shared widgets, residual charts, QPainter 3D scene | PyQt5, matplotlib |
 | `install.sh`, `runtime.sh`, `run.sh`, `start.sh`, `handeye.rules` | Environment setup, interpreter selection, launch, and device permissions | bash, apt, udev |
+
+## Packaging
+
+`pyproject.toml` defines the distribution `litearm-hand-eye-calibration`; the
+import package is `handeye_studio` under `src/`. Core dependencies are `numpy`,
+`opencv-contrib-python-headless==4.10.0.84`, and `PyYAML`. Optional extras are
+`app` (PyQt5 and Matplotlib), `hardware` (RealSense and LiteArm SDKs), and
+`dev` (pytest). `pyorbbecsdk2` is installed separately with `--no-deps`.
+Built-in example datasets ship as package data under
+`handeye_studio/data/datasets` and are exposed through `handeye_studio.data`.
 
 ## Data flow
 

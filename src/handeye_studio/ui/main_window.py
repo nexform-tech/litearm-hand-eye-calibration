@@ -36,6 +36,7 @@ from ..core.dataset import (
 )
 from ..core.demo import generate_demo_dataset
 from ..core.export import build_result_payload, write_result
+from ..data import DATASETS_DIR, demo_dataset_dir
 from ..state import AppState
 from . import theme
 from .capture_dialog import CaptureDialog
@@ -79,7 +80,7 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.state = AppState()
         self._busy = False
-        self.project_root = Path(__file__).resolve().parents[2]
+        self.project_root = Path.cwd()
         self.setWindowTitle("手眼标定工作台  ·  HandEye Studio")
         screen = QApplication.primaryScreen()
         if screen is not None:
@@ -259,7 +260,7 @@ class MainWindow(QMainWindow):
     def choose_dataset(self) -> None:
         if self._busy:
             return
-        start = str(self.project_root / "datasets")
+        start = str(DATASETS_DIR)
         if self.state.dataset is not None:
             start = str(self.state.dataset.root)
         path = QFileDialog.getExistingDirectory(
@@ -320,8 +321,9 @@ class MainWindow(QMainWindow):
     def load_demo(self, mode: str) -> None:
         if self._busy:
             return
-        folder = self.project_root / "datasets" / f"demo_{mode}"
+        folder = demo_dataset_dir(mode)
         if not (folder / "capture.json").is_file():
+            folder = self.project_root / "datasets" / f"demo_{mode}"
             QApplication.setOverrideCursor(Qt.WaitCursor)
             self.set_footer("生成内置示例数据…")
             try:

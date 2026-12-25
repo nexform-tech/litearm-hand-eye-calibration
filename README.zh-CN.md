@@ -41,9 +41,23 @@ bash start.sh
 | `./install.sh --dev` | 额外安装 pytest 和 PDF 测试工具 |
 | `./run_tests.sh` | 运行自动化测试 |
 
-完整安装包含 RealSense、Orbbec、LiteArm 的 Python 接口。为避免多个包覆盖 cv2，脚本单独安装 [pyorbbecsdk2 2.1.2](https://pypi.org/project/pyorbbecsdk2/2.1.2/) 并跳过其依赖解析。pip check 可能报告未满足的依赖。请保留 requirements.txt 指定的 OpenCV contrib 版本。
+完整安装包含 RealSense、Orbbec、LiteArm 的 Python 接口。为避免多个包覆盖 cv2，脚本单独安装 [pyorbbecsdk2 2.1.2](https://pypi.org/project/pyorbbecsdk2/2.1.2/) 并跳过其依赖解析。pip check 可能报告未满足的依赖。请保留 `pyproject.toml` 指定的 OpenCV contrib 版本。
 
 安装成功后，在「标定准备」核对相机、彩色分辨率和内参来源。新电脑不会自动继承旧电脑的本地标定记录。可加载匹配的内参文件，或使用标定板重新标定。维护说明见 [AGENTS.md](AGENTS.md)。
+
+## 作为 Python 包使用
+
+本仓库同时提供可安装的包 `litearm-hand-eye-calibration`（导入名 `handeye_studio`），其他工具无需桌面工作台即可复用标定核心：
+
+```bash
+pip install -e .             # 核心库：numpy、OpenCV contrib headless、PyYAML
+pip install -e ".[app]"      # 增加 PyQt5 工作台
+pip install -e ".[hardware]" # 增加 RealSense 与 LiteArm SDK（Orbbec 单独安装）
+pip install -e ".[app,dev]"  # 工作台加 pytest
+```
+
+内置示例数据作为包数据随包分发，可通过 `handeye_studio.data.DATASETS_DIR` 或
+`handeye_studio.data.demo_dataset_dir(mode)` 获取。`handeye-studio` 是工作台的命令行入口。
 
 ## 相机内参标定（普通相机首次使用必做）
 
@@ -305,7 +319,7 @@ image,x,y,z,rx,ry,rz
 
 ## 内置示例
 
-`datasets/demo_eye_in_hand` 与 `datasets/demo_eye_to_hand` 为合成数据：
+`src/handeye_studio/data/datasets/demo_eye_in_hand` 与 `demo_eye_to_hand` 为合成数据：
 图像中渲染了 ChArUco 板，机器人位姿由已知手眼变换反推并加入小幅噪声，其中
 有一个刻意的异常视角用于演示诊断与排除。`capture.json` 中的
 `ground_truth` 仅用于自检。
@@ -313,8 +327,8 @@ image,x,y,z,rx,ry,rz
 ## 项目结构
 
 ```
-handeye_calibration_light/
-├── app.py                     # 启动入口
+litearm-hand-eye-calibration/
+├── pyproject.toml             # 包元数据、依赖与可选依赖
 ├── start.sh                   # 一键配置并启动
 ├── install.sh                 # 环境与系统依赖安装
 ├── runtime.sh                 # 脚本共用的解释器选择
@@ -323,8 +337,10 @@ handeye_calibration_light/
 ├── requement.md               # 安装指南
 ├── AGENTS.md                  # 维护说明（agent.md 为符号链接）
 ├── handeye.rules              # USB 与串口 udev 规则
-├── handeye_studio/
+├── src/handeye_studio/
+│   ├── app.py                 # Qt 启动入口（handeye-studio 命令）
 │   ├── state.py               # 工作流共享状态
+│   ├── data/                  # 内置示例数据（包数据）
 │   ├── core/
 │   │   ├── geometry.py        # 刚体变换约定与工具
 │   │   ├── boards.py          # 板卡生成、检测、打印预览
@@ -336,10 +352,10 @@ handeye_calibration_light/
 │   │   ├── capture.py         # 现场采集会话与 capture.json 持久化
 │   │   ├── demo.py            # 合成示例数据
 │   │   └── export.py          # JSON / YAML 导出
-│   └── ui/                    # PyQt5 界面、图表、3D 场景、采集与
-│                              # 内参窗口、相机监控、主题
+│   ├── ui/                    # PyQt5 界面、图表、3D 场景、采集与
+│   │                          # 内参窗口、相机监控、主题
+│   └── _shims/                # Matplotlib namespace shim
 ├── docs/                      # 文档、标定板 PDF、截图
-├── datasets/                  # 内置示例数据
 ├── captures/                  # 现场采集输出（运行时生成）
 ├── calibrations/intrinsics/   # 相机内参标定结果（运行时生成）
 ├── tests/test_core.py         # 核心算法与数据格式测试
@@ -366,5 +382,5 @@ handeye_calibration_light/
 - 3 组位姿只是数学下限；建议至少 10–20 组，且覆盖较大范围的位置与旋转变化。
 - 标定板必须刚性固定。眼在手上时板固定、相机运动；眼在手外时相机固定、板随末端运动。
 - 板卡尺寸、相机内参与图像 / 位姿时间同步是导致残差偏大的最常见原因。
-- 本机若同时安装了系统 Matplotlib 与用户态 Matplotlib，`_shims/` 中的
+- 本机若同时安装了系统 Matplotlib 与用户态 Matplotlib，`handeye_studio/_shims/` 中的
   namespace shim 用于避免 `mpl_toolkits` 版本错配；不要删除该目录。

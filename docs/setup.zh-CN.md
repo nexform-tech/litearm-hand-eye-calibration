@@ -18,7 +18,7 @@
 bash start.sh
 ```
 
-首次运行会调用 `install.sh`，创建 `~/.venvs/handeye_studio_light`，安装 `requirements.txt`，并下载厂商 SDK。准备开发环境并检查：
+首次运行会调用 `install.sh`，创建 `~/.venvs/handeye_studio_light`，按 `pyproject.toml` 安装本包及其可选依赖，并下载厂商 SDK。准备开发环境并检查：
 
 ```bash
 ./install.sh --dev
@@ -31,7 +31,13 @@ bash start.sh
 
 ## 2. 构建
 
-项目为纯 Python，没有构建步骤。`requirements.txt` 固定 `opencv-contrib-python-headless==4.10.0.84`，请保持单一 OpenCV contrib 安装。
+项目是由 `pyproject.toml` 定义的纯 Python 包，没有单独的构建步骤。在当前环境安装开发版本：
+
+```bash
+pip install -e ".[app,dev]"
+```
+
+`pyproject.toml` 固定 `opencv-contrib-python-headless==4.10.0.84`，请保持单一 OpenCV contrib 安装。`install.sh` 安装同一个包，并启用 `app`、`hardware` 和 `dev` 可选依赖。
 
 ## 3. 验证
 

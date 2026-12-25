@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "litearm-hand-eye-calibration"
+version = "0.1.0"
+description = "Hand-eye calibration workbench and library for LiteArm arms."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "NexForm" }]
+keywords = ["robotics", "hand-eye-calibration", "litearm", "opencv", "charuco"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Topic :: Scientific/Engineering",
+]
+
+# Core library dependencies. OpenCV is pinned because 4.14+ / 5.x changed
+# calibrateCamera numerics; keep exactly one OpenCV contrib installation.
+dependencies = [
+    "numpy>=1.24",
+    "opencv-contrib-python-headless==4.10.0.84",
+    "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+# PyQt5 desktop workbench.
+app = ["PyQt5>=5.15", "matplotlib>=3.6"]
+# Vendor camera and arm SDKs. pyorbbecsdk2 is installed separately with
+# --no-deps by install.sh because its dependencies pull a conflicting cv2 wheel.
+hardware = ["litearm-python>=1.7.2,<3", "pyrealsense2>=2.54,<3"]
+dev = ["pytest>=7"]
+
+[project.scripts]
+handeye-studio = "handeye_studio.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"handeye_studio.data" = [
+    "datasets/demo_eye_in_hand/*",
+    "datasets/demo_eye_to_hand/*",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]

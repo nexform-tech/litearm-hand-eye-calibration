@@ -71,12 +71,30 @@ A full installation includes the Python interfaces for RealSense, Orbbec, and
 LiteArm. To keep multiple packages from overwriting cv2, the script installs
 [pyorbbecsdk2 2.1.2](https://pypi.org/project/pyorbbecsdk2/2.1.2/) separately
 and skips its dependency resolution. `pip check` may report unmet dependencies.
-Keep the OpenCV contrib version pinned in requirements.txt.
+Keep the OpenCV contrib version pinned in `pyproject.toml`.
 
 After installation, verify the camera, color resolution, and intrinsics source
 in「标定准备」. A new computer does not inherit local calibration records from an
 old one. Load a matching intrinsics file or recalibrate with the board. See
 [AGENTS.md](AGENTS.md) for maintenance notes.
+
+## Python package
+
+The repository ships as the installable package
+`litearm-hand-eye-calibration` with the import name `handeye_studio`, so other
+tools can reuse the calibration core without the desktop workbench:
+
+```bash
+pip install -e .             # core library: numpy, OpenCV contrib headless, PyYAML
+pip install -e ".[app]"      # adds the PyQt5 workbench
+pip install -e ".[hardware]" # adds RealSense and LiteArm SDKs (Orbbec is installed separately)
+pip install -e ".[app,dev]"  # workbench plus pytest
+```
+
+The built-in example datasets ship inside the package as package data and are
+reachable through `handeye_studio.data.DATASETS_DIR` or
+`handeye_studio.data.demo_dataset_dir(mode)`. `handeye-studio` is the console
+entry point for the workbench.
 
 ## Camera intrinsics calibration (required first for ordinary cameras)
 
@@ -399,7 +417,8 @@ or saved as JSON / YAML elsewhere. Main fields:
 
 ## Built-in examples
 
-`datasets/demo_eye_in_hand` and `datasets/demo_eye_to_hand` are synthetic data:
+`src/handeye_studio/data/datasets/demo_eye_in_hand` and `demo_eye_to_hand` are
+synthetic data:
 images render a ChArUco board, robot poses are derived from a known hand-eye
 transform with small noise, and each dataset contains one deliberate outlier
 view for demonstrating diagnostics and exclusion. `ground_truth` in
@@ -408,8 +427,8 @@ view for demonstrating diagnostics and exclusion. `ground_truth` in
 ## Project structure
 
 ```
-handeye_calibration_light/
-├── app.py                     # Entry point
+litearm-hand-eye-calibration/
+├── pyproject.toml             # Package metadata, dependencies, options
 ├── start.sh                   # One-click setup and launch
 ├── install.sh                 # Environment and system dependency installer
 ├── runtime.sh                 # Interpreter selection shared by scripts
@@ -418,8 +437,10 @@ handeye_calibration_light/
 ├── requement.md               # Installation guide (Chinese)
 ├── AGENTS.md                  # Maintenance notes (agent.md is a symlink)
 ├── handeye.rules              # udev rules for USB and serial devices
-├── handeye_studio/
+├── src/handeye_studio/
+│   ├── app.py                 # Qt entry point (handeye-studio script)
 │   ├── state.py               # Shared workflow state
+│   ├── data/                  # Built-in example datasets (package data)
 │   ├── core/
 │   │   ├── geometry.py        # Rigid transform conventions and helpers
 │   │   ├── boards.py          # Board generation, detection, print preview
@@ -431,10 +452,10 @@ handeye_calibration_light/
 │   │   ├── capture.py         # Live capture session and capture.json persistence
 │   │   ├── demo.py            # Synthetic example data
 │   │   └── export.py          # JSON / YAML export
-│   └── ui/                    # PyQt5 interface, charts, 3D scene, capture and
-│                              # intrinsics dialogs, camera monitor, theme
+│   ├── ui/                    # PyQt5 interface, charts, 3D scene, capture and
+│   │                          # intrinsics dialogs, camera monitor, theme
+│   └── _shims/                # Matplotlib namespace shim
 ├── docs/                      # Documentation, board PDF, screenshots
-├── datasets/                  # Built-in example data
 ├── captures/                  # Live capture output (generated at runtime)
 ├── calibrations/intrinsics/   # Camera intrinsics results (generated at runtime)
 ├── tests/test_core.py         # Core algorithms and data format tests
@@ -470,4 +491,5 @@ unrelated plugins from interfering with this tool's tests.
 - Board dimensions, camera intrinsics, and time synchronization between images
   and poses are the most common causes of large residuals.
 - When system and user Matplotlib installations coexist, the namespace shim in
-  `_shims/` prevents `mpl_toolkits` version mismatches. Do not delete it.
+  `handeye_studio/_shims/` prevents `mpl_toolkits` version mismatches. Do not
+  delete it.

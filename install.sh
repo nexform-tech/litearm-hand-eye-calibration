@@ -65,17 +65,18 @@ else
     export PIP_DISABLE_PIP_VERSION_CHECK=1
     unset PYTHONPATH PYTHONHOME
     echo "安装环境 $venv"
-    "$py" -m pip install --only-binary=:all: -r requirements.txt
-    if (( dev )); then "$py" -m pip install --only-binary=:all: 'pytest>=7'; fi
+    extras="app"
+    if (( hardware )); then extras="$extras,hardware"; fi
+    if (( dev )); then extras="$extras,dev"; fi
+    "$py" -m pip install --only-binary=:all: -e ".[$extras]"
     if (( hardware )); then
-        "$py" -m pip install --only-binary=:all: 'litearm-python>=1.7.2,<3' 'pyrealsense2>=2.54,<3'
         # The SDK's examples pull a conflicting cv2 wheel. Only the native binding is used.
         "$py" -m pip install --only-binary=:all: --no-deps 'pyorbbecsdk2==2.1.2'
     fi
 fi
 
 echo "检查环境 $py"
-QT_QPA_PLATFORM=offscreen "$py" - "$hardware" "$dev" <<'PY'
+PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}" QT_QPA_PLATFORM=offscreen "$py" - "$hardware" "$dev" <<'PY'
 import sys
 from importlib import import_module
 from importlib.metadata import version
