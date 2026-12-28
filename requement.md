@@ -15,7 +15,7 @@ bash start.sh
 ## 运行条件
 
 - 验证环境为 Ubuntu 22.04 桌面、x86_64、系统 Python 3.10。其他系统和处理器未验证。首次配置需要访问 Ubuntu 软件源和 PyPI。
-- 基础依赖见 requirements.txt。完整安装额外下载 pyrealsense2、pyorbbecsdk2 和 litearm-python。安装程序使用单一 OpenCV contrib 版本，请勿另装 opencv-python。
+- 基础依赖见 pyproject.toml（核心依赖与 app、hardware、dev 可选依赖）。完整安装额外下载 pyrealsense2、pyorbbecsdk2 和 litearm-python。安装程序使用单一 OpenCV contrib 版本，请勿另装 opencv-python。
 - 无硬件也能使用两套内置示例。打开「标定准备」，选择「眼在手上示例」或「眼在手外示例」，进入检测复查，再求解验证。
 - 实物标定请用 docs/ChArUco_A4_7x5.pdf，A4 横向、实际大小 100% 打印。核对图案为 210 × 150 mm。
 - 支持相机预览、内参标定及已有手眼数据集求解。现场手眼采集需安装 LiteArm SDK 并连接机械臂。请确保串口未被其他软件占用。连接后默认只读，零重力须单独确认。

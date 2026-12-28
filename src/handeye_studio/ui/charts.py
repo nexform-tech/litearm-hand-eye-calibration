@@ -12,7 +12,7 @@ for _name in [
     k for k in sys.modules if k == "mpl_toolkits" or k.startswith("mpl_toolkits.")
 ]:
     sys.modules.pop(_name, None)
-_shim_path = Path(__file__).resolve().parents[2] / "_shims"
+_shim_path = Path(__file__).resolve().parents[1] / "_shims"
 if _shim_path.is_dir() and str(_shim_path) not in sys.path:
     sys.path.insert(0, str(_shim_path))
 

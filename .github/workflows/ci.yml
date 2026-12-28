@@ -47,9 +47,7 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          # PyQt5 5.15.12 segfaults at QApplication startup under the offscreen
-          # platform with the bundled Qt 5.15.19 runtime on Ubuntu 22.04.
-          pip install -r requirements.txt "PyQt5<5.15.12" pytest
+          pip install -e ".[app,dev]"
 
       - name: Test
         run: pytest -q

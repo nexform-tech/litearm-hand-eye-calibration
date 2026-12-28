@@ -1,17 +1,15 @@
 """Offline tests for the read-only intrinsics workflow."""
 import json
 import os
-import sys
 from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
 
 import pytest
 from PyQt5.QtWidgets import QApplication, QFileDialog, QMessageBox, QAbstractSpinBox
 from handeye_studio.core.hardware import CameraDevice
+from handeye_studio.data import demo_dataset_dir
 from handeye_studio.core.intrinsics import default_intrinsics_dir
 from handeye_studio.ui.capture_dialog import CaptureDialog
 from handeye_studio.ui.main_window import MainWindow
@@ -45,7 +43,7 @@ def write_model(root, width=960):
 
 
 def make_dataset(root, camera):
-    demo = ROOT / "datasets/demo_eye_in_hand"
+    demo = demo_dataset_dir("eye_in_hand")
     doc = json.loads((demo / "capture.json").read_text())
     doc["camera"] = camera
     doc["image_dir"] = str(demo)
@@ -57,7 +55,7 @@ def make_dataset(root, camera):
 def test_missing_then_import(window, tmp_path):
     page = window.data_page
     assert not page.findChildren(QAbstractSpinBox)
-    window.load_dataset_path(ROOT / "datasets/demo_eye_in_hand")
+    window.load_dataset_path(demo_dataset_dir("eye_in_hand"))
     assert page.intrinsics_payload()["source"] == "dataset"
     window.load_dataset_path(make_dataset(tmp_path, {}))
     assert window.state.K is None and not window.state.detections_done
@@ -116,7 +114,7 @@ def test_capture_auto_match(window, tmp_path):
 def test_four_step_navigation(window):
     page = window.data_page
     assert page.intr_status.text() == "待获取"
-    window.load_dataset_path(ROOT / "datasets/demo_eye_in_hand")
+    window.load_dataset_path(demo_dataset_dir("eye_in_hand"))
     assert page.intr_status.text() == "已加载"
     window.step_detect.clicked.emit(3)
     assert window.pages.currentWidget() is window.detect_page
@@ -163,7 +161,7 @@ def test_hotplug_and_dataset_isolation(window, tmp_path):
     page.update_cameras([], [])
     assert not page.intrinsics_payload()["ready"]
     page.update_cameras([rs], [])
-    window.load_dataset_path(ROOT / "datasets/demo_eye_in_hand")
+    window.load_dataset_path(demo_dataset_dir("eye_in_hand"))
     page.update_cameras([], [])
     assert page.intrinsics_payload()["source"] == "dataset"
     assert window.state.can_solve()
@@ -264,7 +262,7 @@ def test_robot_capture_and_zero_g(window, tmp_path, monkeypatch):
     d.zero_g_check.click()
     robot.zero_g_stop.assert_called_once()
     assert d.zero_g_check.text().startswith("启动零重力") and not d.zero_g_check.isChecked()
-    dataset = load_dataset(ROOT / "datasets/demo_eye_in_hand")
+    dataset = load_dataset(demo_dataset_dir("eye_in_hand"))
     K = dataset.K
     d._camera_info = CameraIntrinsics("demo", "demo", dataset.width, dataset.height,
         30, K[0,0], K[1,1], K[0,2], K[1,2], "user", dataset.dist.tolist(), K, dataset.dist)

@@ -64,7 +64,7 @@ class DataPage(QWidget):
         self.project_root = (
             Path(project_root).expanduser().resolve()
             if project_root is not None
-            else Path(__file__).resolve().parents[2]
+            else Path.cwd()
         )
         self.mode = MODE_EYE_IN_HAND
         self._dataset: Dataset | None = None

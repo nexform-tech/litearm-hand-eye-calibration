@@ -22,8 +22,8 @@ bash start.sh
 ```
 
 The first run calls `install.sh`, creates `~/.venvs/handeye_studio_light`,
-installs `requirements.txt`, and downloads vendor SDKs. To prepare a development
-environment and check it:
+installs the package from `pyproject.toml` with its extras, and downloads
+vendor SDKs. To prepare a development environment and check it:
 
 ```bash
 ./install.sh --dev
@@ -40,9 +40,16 @@ asks for `sudo` only for system packages and udev rules.
 
 ## 2. Build
 
-The project is pure Python and has no build step. `requirements.txt` pins
-`opencv-contrib-python-headless==4.10.0.84`; keep that single OpenCV contrib
-installation.
+The project is a pure-Python package defined by `pyproject.toml`; there is no
+separate build step. To install it into the current environment for development:
+
+```bash
+pip install -e ".[app,dev]"
+```
+
+`pyproject.toml` pins `opencv-contrib-python-headless==4.10.0.84`; keep that
+single OpenCV contrib installation. `install.sh` installs the same package with
+the `app`, `hardware`, and `dev` extras.
 
 ## 3. Verify
 
@@ -62,7 +69,7 @@ Run the test suite:
 ./run_tests.sh
 ```
 
-Expected result: all tests pass (`49 passed` with the full development
+Expected result: all tests pass (49 tests in the full development
 environment; optional RealSense and PDF checks skip when their tools are
 absent).
 
