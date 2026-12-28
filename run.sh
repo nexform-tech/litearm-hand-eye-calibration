@@ -11,14 +11,14 @@ if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
 fi
 
 if ! "$PYTHON_BIN" - <<'PY' >/dev/null 2>&1
-import cv2, numpy, matplotlib, yaml
+import handeye_studio, cv2, numpy, matplotlib, yaml
 from PyQt5.QtWidgets import QApplication
 assert hasattr(cv2, "aruco")
 assert hasattr(cv2.aruco, "CharucoDetector")
 assert hasattr(cv2, "calibrateHandEye")
 PY
 then
-    echo "缺少运行依赖（PyQt5 / OpenCV contrib / NumPy / Matplotlib / PyYAML）。" >&2
+    echo "缺少运行依赖（handeye_studio / PyQt5 / OpenCV contrib / NumPy / Matplotlib / PyYAML）。" >&2
     echo "可执行：./install.sh" >&2
     echo "也可用 PYTHON_BIN=/path/to/python ./run.sh 指定解释器。" >&2
     exit 1
